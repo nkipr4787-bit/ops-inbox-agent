@@ -16,7 +16,7 @@ import {
   ArrowUpRight,
   Ban,
   X,
-  Sparkles,
+  Workflow,
   UserRound,
   Settings2,
   Mail,
@@ -34,8 +34,19 @@ export const statuses: Record<Status, LucideIcon> = {
   auto_resolved: CircleCheck,
   rejected: Ban,
 }
-export function StatusTag({ status }: { status: Status }) {
+export function StatusTag({ status, compact = false }: { status: Status; compact?: boolean }) {
   const Icon = statuses[status]
+  if (compact)
+    return (
+      <span
+        className={'status-icon ' + status}
+        role="img"
+        aria-label={statusNames[status]}
+        title={statusNames[status]}
+      >
+        <Icon />
+      </span>
+    )
   return (
     <span className={'tag state ' + status}>
       <Icon />
@@ -44,7 +55,7 @@ export function StatusTag({ status }: { status: Status }) {
   )
 }
 const intents: Record<string, [LucideIcon, string]> = {
-  refund_request: [CircleDollarSign, 'purple'],
+  refund_request: [CircleDollarSign, 'rust'],
   damaged_item: [Package, 'orange'],
   order_status: [Truck, 'blue'],
   supplier_delay: [CalendarClock, 'teal'],
@@ -82,7 +93,7 @@ export function Urgency({ level }: { level: string }) {
   )
 }
 export function Avatar({ email }: { email: Thread['email'] }) {
-  const colors = ['pink', 'sky', 'mint', 'honey', 'iris', 'coral', 'ocean']
+  const colors = ['pink', 'sky', 'mint', 'honey', 'sand', 'coral', 'ocean']
   const index = Number(email.id.split('-')[1]) || email.sender.length
   return (
     <span className={'avatar ' + colors[(index - 1) % colors.length]} aria-hidden>
@@ -130,7 +141,7 @@ export function Modal({
     </dialog>
   )
 }
-export const actorIcons = { agent: Sparkles, human: UserRound, system: Settings2 }
+export const actorIcons = { agent: Workflow, human: UserRound, system: Settings2 }
 export function Timeline({ events }: { events: Audit[] }) {
   return (
     <div className="timeline">

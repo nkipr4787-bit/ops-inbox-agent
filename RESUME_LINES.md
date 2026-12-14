@@ -1,11 +1,5 @@
 # Ops Inbox Agent
 
-## Resume bullets
-
-- Built a shared-inbox agent with FastAPI, Pydantic and Next.js that classifies customer and supplier emails, extracts order details and drafts replies with citations to store policies.
-- Designed an approval queue for refunds and escalations, with editable drafts, duplicate-decision protection and an append-only audit trail in SQLite or PostgreSQL.
-- Evaluated a local rules and retrieval model on 57 synthetic emails. It scored 91.23% on intent and 85.71% on field extraction, with zero policy violations detected on that set.
-
-## Cover letter or DM
-
-I built Ops Inbox Agent to show how a support team could check the evidence behind a suggested reply and keep control of refunds and escalations.
+- Built a shared inbox with FastAPI and Next.js that sorts customer and supplier emails, extracts order details and drafts replies with links to store policies.
+- Added human review for refunds and risky requests. Reviewers can see why the agent flagged a message, edit the reply and trace each decision in an append-only audit log.
+- Tested the local agent on 57 synthetic emails. It classified 54 correctly and matched the expected action and approval rule on 54. The checks found no policy violations on that set.

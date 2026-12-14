@@ -12,7 +12,8 @@ from app.database import Journal, connect
 from app.export_demo import snapshot
 from app.main import create_app
 from app.providers import FakeProvider
-from app.service import DATA
+from app.schemas import Result
+from app.service import DATA, ready_to_send
 
 DECIDE = "/api/threads/mail-001/decision"
 
@@ -57,8 +58,9 @@ def test_seeded_inbox_and_step_journal(client, state):
     audit = [e for e in reversed(state["audit"]) if e["thread_id"] == thread["email"]["id"]]
     assert audit[0]["name"] == "Message received"
     assert [e["name"] for e in audit[1:]] == [s["name"] for s in thread["result"]["steps"]]
-    for event in audit[1:]:
+    for event, step in zip(audit[1:], thread["result"]["steps"], strict=True):
         assert {"provider", "model", "prompt_version"} <= event["metadata"].keys()
+        assert event["metadata"]["duration_ms"] == step["metadata"]["duration_ms"] >= 0
     automatic = {
         e["metadata"]["tool"]
         for e in state["audit"]
@@ -136,6 +138,55 @@ def test_concurrent_reviews_do_not_duplicate_actions(client, state):
     assert len(client.get("/api/state").json()["audit"]) == len(state["audit"]) + 2
 
 
+def test_simulated_send_uses_only_the_stored_draft_once(client, state):
+    draft = next(t for t in state["threads"] if t["status"] == "drafted")
+    email_id = draft["email"]["id"]
+    url = f"/api/threads/{email_id}/send"
+    request = {"run_id": state["run_id"]}
+    assert client.post(url, json={**request, "draft": "Replace the draft."}).status_code == 422
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(lambda _: client.post(url, json=request), range(2)))
+    assert sorted(r.status_code for r in responses) == [200, 409]
+    after = client.get("/api/state").json()
+    thread = next(t for t in after["threads"] if t["email"]["id"] == email_id)
+    assert thread["status"] == "approved"
+    assert thread["decision"]["choice"] == "approve"
+    assert thread["result"] == draft["result"]
+    sent, approved = after["audit"][:2]
+    assert approved["actor"] == "human" and approved["name"] == "Draft approved"
+    assert approved["metadata"]["original_action"] == draft["result"]["actions"][0]
+    assert sent["actor"] == "system" and sent["name"] == "Simulated send"
+    assert sent["metadata"] == {
+        "tool": "send_reply",
+        "params": {"draft": draft["result"]["draft"]},
+        "verdict": "draft",
+        "simulated": True,
+    }
+    assert after["audit"][2:] == state["audit"]
+    reset = client.post("/api/reset").raise_for_status().json()
+    assert client.post(url, json=request).status_code == 409
+    assert client.get("/api/state").json() == reset
+
+
+def test_send_cannot_bypass_review_or_reopen_closed_threads(client, state):
+    for status in ["escalated", "awaiting_approval", "auto_resolved", "approved", "rejected"]:
+        thread = next(t for t in state["threads"] if t["status"] == status)
+        url = f"/api/threads/{thread['email']['id']}/send"
+        assert client.post(url, json={"run_id": state["run_id"]}).status_code == 409
+    assert client.get("/api/state").json() == state
+
+
+def test_send_requires_one_eligible_action_and_nonblank_text(state):
+    draft = next(t for t in state["threads"] if t["status"] == "drafted")
+    result = Result.model_validate(draft["result"])
+    assert ready_to_send(result)
+    assert not ready_to_send(result.model_copy(update={"draft": "  "}))
+    refund = result.actions[0].model_copy(update={"kind": "create_refund_request"})
+    assert not ready_to_send(result.model_copy(update={"actions": [refund]}))
+    approval = refund.model_copy(update={"verdict": "approval"})
+    assert not ready_to_send(result.model_copy(update={"actions": [*result.actions, approval]}))
+
+
 def test_reset_retains_history_and_prevents_stale_approvals(client, state):
     request = {"run_id": state["run_id"], "choice": "approve"}
     client.post(DECIDE, json=request).raise_for_status()
@@ -167,6 +218,7 @@ def test_custom_intake_is_scoped_and_idempotent(client, state):
     result = client.post("/api/threads", json=email).raise_for_status().json()
     assert result["threads"][0]["email"] == email
     assert result["threads"][0]["status"] == "awaiting_approval"
+    assert all(s["metadata"]["duration_ms"] >= 0 for s in result["threads"][0]["result"]["steps"])
     assert client.post("/api/threads", json=email).status_code == 409
     assert client.post("/api/threads", json={**email, "id": "a/b"}).status_code == 422
     assert client.post("/api/reset").json()["threads"] == state["threads"]
@@ -192,6 +244,11 @@ def test_explicit_seed_version_reprocesses_without_key_material(url, monkeypatch
     with TestClient(create_app(database_url=url, provider=provider)) as api:
         after = api.get("/api/state").json()
         assert initial["run_id"] != after["run_id"]
+        # Re-running inference varies only the measured durations.
+        for data in (initial, after):
+            for thread in data["threads"]:
+                for step in thread["result"]["steps"]:
+                    assert step["metadata"].pop("duration_ms") >= 0
         assert after["threads"] == initial["threads"]
         assert min(e["id"] for e in after["audit"]) > max(e["id"] for e in initial["audit"])
 
@@ -219,7 +276,7 @@ def test_browser_origin_check_and_read_only_mode(monkeypatch, client, url):
     monkeypatch.setenv("READ_ONLY", "true")
     with TestClient(create_app(database_url=url)) as view:
         assert view.get("/api/state").json()["read_only"]
-        for path in ["/api/reset", "/api/threads", DECIDE]:
+        for path in ["/api/reset", "/api/threads", DECIDE, "/api/threads/mail-002/send"]:
             assert view.post(path).status_code == 403
 
 

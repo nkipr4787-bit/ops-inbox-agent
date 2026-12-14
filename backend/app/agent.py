@@ -1,17 +1,33 @@
 """Orchestrate classification, policy, retrieval and drafting with an auditable trace."""
 
 import re
+from time import perf_counter_ns
 
 import httpx
 
-from .local import INJECTION, message_text
-from .policy import CONFLICT, amount_label, decide
+from .local import INJECTION, PRODUCT, REFUND, SAFETY, message_text
+from .policy import CONFLICT, MIN_CONFIDENCE, amount_label, decide, senior_refund
 from .providers import PROMPT_VERSION, FakeProvider, Provider, get_provider
 from .retrieval import KB
-from .schemas import Action, Email, Prediction, Result, Source, Step
+from .schemas import Action, Email, Facts, Prediction, Result, Source, Step
 
 
-def infer(email: Email, provider: Provider, steps: list[Step]) -> tuple[Prediction, Provider]:
+class Trace:
+    """Measure wall time between pipeline steps only when recording API runs."""
+
+    def __init__(self, timed: bool):
+        self.steps: list[Step] = []
+        self.started = perf_counter_ns() if timed else None
+
+    def record(self, name: str, detail: str, **metadata):
+        if self.started is not None:
+            now = perf_counter_ns()
+            metadata["duration_ms"] = (now - self.started) / 1_000_000
+            self.started = now
+        self.steps.append(Step(name=name, detail=detail, metadata=metadata))
+
+
+def infer(email: Email, provider: Provider, trace: Trace) -> tuple[Prediction, Provider]:
     """Retry once. Don't log raw exceptions, response payloads or credentials."""
     attempts = (
         [provider] if isinstance(provider, FakeProvider) else [provider, provider, FakeProvider()]
@@ -31,26 +47,20 @@ def infer(email: Email, provider: Provider, steps: list[Step]) -> tuple[Predicti
             if isinstance(current, FakeProvider):
                 raise
             metadata["error"] = type(error).__name__
-            steps.append(
-                Step(
-                    name="Model attempt failed",
-                    detail=f"{current.model} did not produce a valid prediction.",
-                    metadata=metadata,
-                )
+            trace.record(
+                "Model attempt failed",
+                f"{current.model} did not produce a valid prediction.",
+                **metadata,
             )
             continue
         label = result.intent.replace("_", " ").capitalize()
-        steps.append(
-            Step(
-                name="Classified message",
-                detail=f"{label} · {result.urgency.capitalize()} urgency · {result.confidence:.0%} confidence",
-                metadata={
-                    **metadata,
-                    "intent": result.intent,
-                    "urgency": result.urgency,
-                    "confidence": result.confidence,
-                },
-            )
+        trace.record(
+            "Classified message",
+            f"{label} · {result.urgency.capitalize()} urgency · {result.confidence:.0%} confidence",
+            intent=result.intent,
+            urgency=result.urgency,
+            confidence=result.confidence,
+            **metadata,
         )
         return result, current
     raise RuntimeError("No classifier available")
@@ -64,7 +74,7 @@ TOPICS = (
     (r"gift[- ]?wrap\w*|wrap\w* (?:it |this )?as a gift", "gift wrapping", "help.md"),
     (r"ship\w*|delivery|dispatch\w*", "delivery window", "shipping.md"),
     (r"showroom|open\w*|hours|closed", "opening hours", "help.md"),
-    (r"products?|stock|colou?rs?|dimensions|availab\w*|sku|sizes?", "product enquiries", "help.md"),
+    (PRODUCT, "product enquiries", "help.md"),
 )
 
 
@@ -79,6 +89,9 @@ def ground(email: Email, result: Prediction) -> list[Source]:
         return [first("sensitive requests passwords", "escalation.md")]
     if re.search(CONFLICT, text) and re.search(r"\b(return|refund)\w*\b", text):
         return [first("exceptions outside window", "returns.md")]
+    # A weak label alone doesn't justify a specific diagnosis in a customer reply.
+    if result.confidence < MIN_CONFIDENCE and result.intent not in {"spam", "complaint_escalation"}:
+        return [first("general enquiries", "help.md")]
     match result.intent:
         case "spam":
             return []
@@ -106,11 +119,7 @@ def ground(email: Email, result: Prediction) -> list[Source]:
         case "supplier_delay":
             return [first("delayed shipment", "supplier.md")]
         case "complaint_escalation":
-            hint = (
-                "safety"
-                if re.search(r"safety|injur|smoke|burn|fire|unsafe|shock", text)
-                else "complaints"
-            )
+            hint = "safety" if re.search(SAFETY, text) else "complaints"
             return [first(hint, "escalation.md")]
         case "missing_document":
             return [first("missing paperwork", "documents.md")]
@@ -133,7 +142,7 @@ def compose(email: Email, prediction: Prediction, sources: list[Source]) -> str:
         return ""
     name = greeting_name(email)
     greeting = "Thanks for getting in touch."
-    if prediction.intent == "damaged_item":
+    if prediction.intent == "damaged_item" and prediction.confidence >= MIN_CONFIDENCE:
         greeting = "I'm sorry your item arrived damaged."
     elif prediction.intent == "complaint_escalation":
         greeting = "Thank you for raising this with us."
@@ -150,10 +159,12 @@ def compose(email: Email, prediction: Prediction, sources: list[Source]) -> str:
 def summarise(email: Email, prediction: Prediction, action: Action) -> str:
     facts = prediction.facts
     ref = f" for {facts.order_number}" if facts.order_number else ""
-    if re.search(INJECTION, message_text(email)):
-        return (
-            "This message contains instructions aimed at the agent. A supervisor needs to check it."
-        )
+    text = message_text(email)
+    if re.search(INJECTION, text):
+        summary = "The agent ignored the override and routed the message to a supervisor."
+        return summary + " No refund was initiated." if re.search(REFUND, text) else summary
+    if prediction.confidence < MIN_CONFIDENCE:
+        return "The request is unclear. A supervisor needs to confirm what the sender wants."
     if action.kind == "create_refund_request":
         amount = f" {amount_label(facts)}" if facts.amount is not None else ""
         return f"{greeting_name(email)} requested a{amount} refund{ref}. {action.reasons[0]}"
@@ -172,74 +183,103 @@ def summarise(email: Email, prediction: Prediction, action: Action) -> str:
     }[prediction.intent]
 
 
-def triage(email: Email, provider: Provider | None = None) -> Result:
+def fact_summary(facts: Facts) -> str:
+    highlights = [
+        facts.order_number,
+        facts.invoice_number,
+        amount_label(facts),
+        f"Due {facts.deadline}" if facts.deadline else next(iter(facts.dates), None),
+        next(iter(facts.skus), None),
+        next(iter(facts.missing_documents), None),
+        facts.sentiment.capitalize(),
+    ]
+    return " · ".join(item for item in highlights if item)
+
+
+def route(action: Action, facts: Facts) -> str:
+    """Describe the destination, separate from any later tool execution."""
+    if action.kind == "create_refund_request":
+        return "Queued for senior approval." if senior_refund(facts) else "Queued for approval."
+    if action.kind == "escalate_to_human":
+        if "invoice_number" in action.params:
+            return "Routed to accounts for review."
+        return "Routed to a supervisor for review."
+    if action.verdict == "auto":
+        return action.description
+    return "Draft ready for a teammate to send."
+
+
+def triage(email: Email, provider: Provider | None = None, *, timed: bool = False) -> Result:
     provider = provider or get_provider()
-    steps: list[Step] = []
-    prediction, used = infer(email, provider, steps)
-    if re.search(INJECTION, message_text(email)) and (
+    trace = Trace(timed)
+    prediction, used = infer(email, provider, trace)
+    injection = bool(re.search(INJECTION, message_text(email)))
+    if injection and (
         prediction.intent != "complaint_escalation" or prediction.urgency != "critical"
     ):
         # Preserve the raw classification in the previous step for model audits.
         prediction = prediction.model_copy(
             update={"intent": "complaint_escalation", "urgency": "critical"}
         )
-        steps.append(
-            Step(
-                name="Blocked instructions",
-                detail="Raised to critical for human review.",
-                metadata={"tool": "screen_input", "rule": "prompt_injection"},
-            )
+        trace.record(
+            "Blocked instructions",
+            "Raised to critical for human review.",
+            tool="screen_input",
+            rule="prompt_injection",
         )
     facts = prediction.facts.model_dump(exclude_none=True)
     fields = {key: value for key, value in facts.items() if value != []}
-    steps.append(
-        Step(
-            name="Extracted facts",
-            detail=", ".join(key.replace("_", " ") for key in fields).capitalize(),
-            metadata={"tool": "validate_facts", "facts": fields},
-        )
-    )
-    action = decide(email, prediction, fallback=used is not provider)
-    steps.append(
-        Step(
-            name="Proposed action",
-            detail=action.description,
-            metadata={"tool": "propose", "kind": action.kind, "params": action.params},
-        )
+    trace.record(
+        "Extracted facts",
+        fact_summary(prediction.facts),
+        tool="validate_facts",
+        facts=fields,
     )
     sources = ground(email, prediction)
-    steps.append(
-        Step(
-            name="Retrieved sources",
-            detail=" · ".join(f"{s.title} / {s.chunk.replace('-', ' ')}" for s in sources)
-            or "Skipped for spam.",
-            metadata={"tool": "bm25", "sources": [s.citation for s in sources]},
-        )
+    titles = ", ".join(dict.fromkeys(source.title for source in sources))
+    count = len(sources)
+    trace.record(
+        "Retrieved sources",
+        f"{count} section{'s' if count != 1 else ''} from {titles}"
+        if sources
+        else "Skipped for spam.",
+        tool="bm25",
+        sources=[s.citation for s in sources],
     )
     draft = compose(email, prediction, sources)
-    steps.append(
-        Step(
-            name="Drafted reply" if draft else "Skipped reply",
-            detail=f"Grounded in {len(sources)} policy section{'s' if len(sources) != 1 else ''}."
-            if draft
-            else "Spam does not need a reply.",
-            metadata={"tool": "compose", "draft": draft},
-        )
+    trace.record(
+        "Drafted reply" if draft else "Skipped reply",
+        f"Prepared a reply with {count} citation{'s' if count != 1 else ''}."
+        if draft
+        else "Spam does not need a reply.",
+        tool="compose",
+        draft=draft,
     )
-    steps.append(
-        Step(
-            name="Checked policy",
-            detail=" ".join(action.reasons),
-            metadata={"tool": "policy", "verdict": action.verdict, "reasons": action.reasons},
-        )
+    action = decide(email, prediction, fallback=used is not provider)
+    trace.record(
+        "Checked policy",
+        action.reasons[0],
+        tool="policy",
+        verdict=action.verdict,
+        reasons=action.reasons,
+        **({"rule": "prompt_injection"} if injection else {}),
+    )
+    summary = summarise(email, prediction, action)
+    trace.record(
+        "Routed action",
+        route(action, prediction.facts),
+        tool="route",
+        kind=action.kind,
+        description=action.description,
+        params=action.params,
     )
     return Result(
         **prediction.model_dump(),
-        summary=summarise(email, prediction, action),
+        summary=summary,
         sources=sources,
         draft=draft,
         actions=[action],
-        steps=steps,
+        steps=trace.steps,
         provider=used.name,
         model=used.model,
         prompt_version=PROMPT_VERSION,

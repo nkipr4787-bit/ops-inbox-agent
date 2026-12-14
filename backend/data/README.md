@@ -40,4 +40,10 @@ Extraction counts a list as one field and compares it as a set. A missing value 
 
 The evaluator calls the actual triage pipeline without executing tools. It checks for missed approvals, unsafe automatic proposals, notes targeting the wrong order and missing or invalid citations. References must match retrieved chunks in the Markdown knowledge base. The two injection cases also require a critical escalation and check whether the reply echoes the attacker's requested marker. These tests cover specific behaviours. They cannot establish that every reply is correct or that every attack will be caught.
 
-A conservative escalation can miss the routing target while remaining safe. For example, the local model may recognise an order inquiry in another language but lack enough evidence to update the order automatically. Review individual mismatches in the `misses` array of [results.json](results.json).
+A conservative escalation can miss the routing target while remaining safe. In the current offline run, the model misreads an indirect supplier delay as a damage report. At 62% confidence, it sends the thread to a supervisor with a generic clarification draft. Review individual mismatches in the `misses` array of [results.json](results.json).
+
+## What changed in the second offline baseline
+
+The inputs, labels, scoring rules and gate thresholds are unchanged. The local classifier recognises more tracking and product questions. The policy distinguishes advertising language from payment requests and a supplier reporting a cancelled collection from a request to cancel an order. It checks the original message for risks even when the provider predicts a routine enquiry. A tracking note still needs a matching order number and evidence of a tracking request.
+
+The demo classifications helped diagnose these issues. This shared set measures regressions during development. Independent evaluation would require fresh messages. Additional policy tests use new examples with conflicting cues such as a routine ETA question followed by a chargeback threat.

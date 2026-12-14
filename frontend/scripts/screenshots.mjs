@@ -1,5 +1,5 @@
 import { chromium } from 'playwright-core'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, copyFile } from 'node:fs/promises'
 const dir = process.env.OUTPUT_DIR || '../docs/screenshots'
 await mkdir(dir, { recursive: true })
 const browser = await chromium.launch({
@@ -13,7 +13,8 @@ try {
     deviceScaleFactor: Number(process.env.SCALE || 2),
     reducedMotion: 'reduce',
   })
-  page.on('pageerror', (e) => console.log('Page error', e.message))
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
   page.on('console', (msg) => {
     if (msg.type() === 'error') console.log(msg.text().slice(0, 400))
   })
@@ -23,7 +24,8 @@ try {
     throw new Error('API unreachable. Check the server before capturing.')
   for (const [name, hash, selector] of [
     ['inbox', 'inbox', '.mail-item'],
-    ['thread', 'thread/mail-001', '.context'],
+    ['thread', 'thread/mail-001', '.full .agent-trace[open] li:nth-child(6)'],
+    ['guardrail', 'thread/mail-026', '.blocked + .agent-trace[open] .flagged'],
     ['approvals', 'approvals', '.proposal'],
     ['analytics', 'analytics', '.plot'],
     ['evals', 'evals', '.table'],
@@ -34,18 +36,17 @@ try {
     }, hash)
     await page.waitForSelector(selector)
     await page.evaluate(() => document.fonts.ready)
-    await page.waitForTimeout(160)
-    console.log(
-      name,
-      await page.evaluate(() =>
-        [...document.querySelectorAll('main,.reader,.mailbox,.context,.page')].map((el) => [
-          el.className,
-          el.scrollWidth - el.clientWidth,
-        ]),
-      ),
+    if (errors.length) throw new Error(errors.join('\n'))
+    const overflow = await page.evaluate(() =>
+      [...document.querySelectorAll('main,.reader,.paper,.mailbox,.context,.page,.sidebar')]
+        .filter((el) => el.scrollWidth > el.clientWidth + 1)
+        .map((el) => el.className || el.tagName),
     )
+    if (overflow.length) throw new Error(name + ' overflows in ' + overflow.join(', '))
+    console.log('Capturing', name)
     await page.screenshot({ path: dir + '/' + name + '.png' })
   }
+  await copyFile(dir + '/inbox.png', dir + '/hero.png')
 } finally {
   await browser.close()
 }

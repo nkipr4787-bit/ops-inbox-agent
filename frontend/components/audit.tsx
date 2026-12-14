@@ -71,11 +71,11 @@ export function AuditLog({ state }: { state: State }) {
                 </span>
                 <span>
                   <b>{e.name}</b>
-                  <small className="truncate">{e.detail}</small>
+                  <small>{e.detail}</small>
                 </span>
                 <span>
                   <b>{email?.sender || 'Workspace'}</b>
-                  <small className="truncate">{email?.subject || 'All threads'}</small>
+                  <small>{email?.subject || 'All threads'}</small>
                 </span>
                 <ChevronRight size={16} />
               </button>

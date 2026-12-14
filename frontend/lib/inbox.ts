@@ -18,6 +18,18 @@ export const queues: Status[] = [
 ]
 export const readable = (s: string) => s.replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase())
 export const pending = (t: Thread) => ['awaiting_approval', 'escalated'].includes(t.status)
+export function readyToSend({ status, result, decision }: Thread) {
+  // Keep aligned with ready_to_send in backend/app/service.py.
+  const { actions, draft } = result
+  return (
+    status === 'drafted' &&
+    !decision &&
+    !!draft.trim() &&
+    actions.length === 1 &&
+    actions[0].verdict === 'draft' &&
+    ['draft_reply', 'request_missing_document', 'chase_supplier'].includes(actions[0].kind)
+  )
+}
 export const primary = (t: Thread) =>
   t.result.actions.find((a) => a.verdict === 'approval') || t.result.actions[0]
 export const percent = (score: number) => Math.round(score * 1000) / 10 + '%'
@@ -161,8 +173,9 @@ function checkEdit(thread: Thread, decision: Decision) {
 export function reviewLocally(state: State, id: string, input: Decision, now: Date): State {
   if (state.read_only) throw new Error('This inbox is read-only.')
   const thread = state.threads.find((t) => t.email.id === id)
-  if (!thread || !pending(thread)) throw new Error('This action is no longer pending.')
-  const action = primary(thread)
+  if (!thread || thread.decision || !pending(thread) || primary(thread).verdict !== 'approval') {
+    throw new Error('This action is no longer pending.')
+  }
   const decision: Decision = {
     choice: input.choice,
     reason: input.reason.trim(),
@@ -174,8 +187,31 @@ export function reviewLocally(state: State, id: string, input: Decision, now: Da
   if (description === '' || draft === '') throw new Error('Edited text cannot be empty.')
   if (choice !== 'edit' && (draft || description)) throw new Error('Use edit to change the proposal.')
   if (choice === 'edit') checkEdit(thread, decision)
+  return recordDecision(state, thread, decision, now)
+}
 
-  const event = { thread_id: id, at: now.toISOString() }
+export function sendLocally(state: State, id: string, now: Date): State {
+  if (state.read_only) throw new Error('This inbox is read-only.')
+  const thread = state.threads.find((t) => t.email.id === id)
+  if (!thread || !readyToSend(thread)) throw new Error('This thread has no draft ready to send.')
+  return recordDecision(
+    state,
+    thread,
+    {
+      choice: 'approve',
+      reason: 'Approved the draft for simulated delivery.',
+      draft: null,
+      description: null,
+    },
+    now,
+  )
+}
+
+function recordDecision(state: State, thread: Thread, decision: Decision, now: Date): State {
+  const { choice, reason, description } = decision
+  const action = primary(thread)
+  const send = action.verdict === 'draft'
+  const event = { thread_id: thread.email.id, at: now.toISOString() }
   const nextId = state.audit.reduce((max, e) => Math.max(max, e.id), 0) + 1
   const names = { approve: 'Action approved', edit: 'Edited and approved', reject: 'Action rejected' }
   const audit: Audit[] = [
@@ -183,7 +219,7 @@ export function reviewLocally(state: State, id: string, input: Decision, now: Da
       ...event,
       id: nextId,
       actor: 'human',
-      name: names[choice],
+      name: send ? 'Draft approved' : names[choice],
       detail: reason || description || action.description,
       metadata: { decision, original_action: action, reviewer: 'Demo senior reviewer', simulated: true },
     },
@@ -193,9 +229,16 @@ export function reviewLocally(state: State, id: string, input: Decision, now: Da
       ...event,
       id: nextId + 1,
       actor: 'system',
-      name: 'Action applied',
-      detail: description || action.description,
-      metadata: { tool: action.kind, params: action.params, verdict: action.verdict, simulated: true },
+      name: send ? 'Simulated send' : 'Action applied',
+      detail: send
+        ? 'Reply recorded in the demo. No email was sent.'
+        : description || action.description,
+      metadata: {
+        tool: send ? 'send_reply' : action.kind,
+        params: send ? { draft: thread.result.draft } : action.params,
+        verdict: action.verdict,
+        simulated: true,
+      },
     })
   const status = choice === 'reject' ? 'rejected' : 'approved'
   return {

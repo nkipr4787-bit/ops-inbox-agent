@@ -36,7 +36,7 @@ class FakeProvider:
     """Record and replay local predictions by content, independent of labels and IDs."""
 
     name = "fake"
-    model = "local-bm25-v1"
+    model = "local-bm25-v2"
 
     def __init__(self):
         self._recordings: dict[str, str] = {}

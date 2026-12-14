@@ -56,6 +56,7 @@ Set environment variables in your shell for the local launcher. Provider credent
 | `GET /api/state` | Active run, ordered threads, decisions, events and latest eval report |
 | `POST /api/threads` | Triage a validated fictional email with the local provider |
 | `POST /api/threads/{id}/decision` | Pass the current `run_id`, a `choice` of approve, edit or reject, and a `reason`. Edits accept `draft` and `description`. Rejections require a reason. |
+| `POST /api/threads/{id}/send` | Pass only the current `run_id` to approve and simulate sending an eligible stored draft. No external email is sent. Stale, ineligible or repeated requests return HTTP 409. |
 | `POST /api/reset` | Start a new session on the original seed. Stale or repeated decisions return HTTP 409. |
 
 Explore the request schemas at [local Swagger UI](http://127.0.0.1:8000/docs).

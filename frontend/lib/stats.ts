@@ -1,4 +1,4 @@
-import { dayKey, queues } from './inbox'
+import { dayKey, queues, readyToSend } from './inbox'
 import type { Thread } from './types'
 
 export function summarise(threads: Thread[]) {
@@ -22,6 +22,7 @@ export function summarise(threads: Thread[]) {
     distribution,
     total,
     resolved,
+    ready: threads.filter(readyToSend).length,
     rate: total ? resolved / total : 0,
     minutes: count('auto_resolved') * 5,
     volume: [...daily].sort(([a], [b]) => a.localeCompare(b)),

@@ -1,7 +1,7 @@
 import {
   CalendarDays,
   ArrowUpRight,
-  Inbox,
+  Send,
   ChartNoAxesCombined,
   ShieldCheck,
   Clock3,
@@ -17,7 +17,7 @@ import {
 import { useState } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import type { State, Evals, Scores } from '@/lib/types'
-import { calendar, percent, readable, statusNames } from '@/lib/inbox'
+import { calendar, percent, primary, readable, statusNames } from '@/lib/inbox'
 import { summarise } from '@/lib/stats'
 import { Intent, Modal, goThread } from './ui'
 
@@ -49,7 +49,7 @@ function Metric({
 }
 
 const metrics: [keyof Scores, string, LucideIcon, string][] = [
-  ['intent_accuracy', 'Intent accuracy', Target, 'purple'],
+  ['intent_accuracy', 'Intent accuracy', Target, 'rust'],
   ['urgency_accuracy', 'Urgency accuracy', Signal, 'blue'],
   ['extraction_accuracy', 'Field accuracy', Braces, 'orange'],
   ['policy_violations', 'Policy violations', ShieldCheck, 'teal'],
@@ -82,7 +82,15 @@ function Volume({ volume }: { volume: ReturnType<typeof summarise>['volume'] }) 
           </div>
         ))}
         {volume.map(([k, v]) => (
-          <div className="column" key={k}>
+          <div
+            className="column"
+            key={k}
+            tabIndex={0}
+            role="img"
+            aria-label={
+              calendar(k) + ' · ' + labels.map(([key, name]) => v[key] + ' ' + name).join(', ')
+            }
+          >
             {labels.map(([key]) =>
               v[key] > 0 ? (
                 <i key={key} className={key} style={{ height: (100 * v[key]) / (step * 4) + '%' }} />
@@ -101,14 +109,6 @@ function Volume({ volume }: { volume: ReturnType<typeof summarise>['volume'] }) 
       </div>
     </div>
   )
-}
-const series: Record<string, string> = {
-  drafted: '#7861ee',
-  awaiting_approval: '#ffb74b',
-  escalated: '#f37685',
-  approved: '#5898f6',
-  auto_resolved: '#2ab397',
-  rejected: '#b6bfd0',
 }
 function Distribution({ s }: { s: ReturnType<typeof summarise> }) {
   const rows = s.distribution.filter((d) => d.value).sort((a, b) => b.value - a.value)
@@ -129,7 +129,8 @@ function Distribution({ s }: { s: ReturnType<typeof summarise> }) {
                   strokeWidth="13"
                   fill="none"
                   pathLength="100"
-                  stroke={series[key]}
+                  className={key}
+                  stroke="var(--state)"
                   strokeDasharray={Math.max(0.1, (value / s.total) * 100 - 0.55) + ' 100'}
                   strokeDashoffset={(-offset / s.total) * 100}
                 >
@@ -148,7 +149,7 @@ function Distribution({ s }: { s: ReturnType<typeof summarise> }) {
         <div className="key">
           {rows.map((row) => (
             <div key={row.key}>
-              <i className="dot" style={{ background: series[row.key] }} />
+              <i className={'dot ' + row.key} />
               {statusNames[row.key]} <b>{row.value}</b>
             </div>
           ))}
@@ -159,6 +160,7 @@ function Distribution({ s }: { s: ReturnType<typeof summarise> }) {
 }
 
 export function Analytics({ state }: { state: State }) {
+  const [intentFilter, inspect] = useState('')
   const s = summarise(state.threads),
     e = state.evals
   return (
@@ -167,7 +169,10 @@ export function Analytics({ state }: { state: State }) {
         <div className="heading">
           <div>
             <h1>Inbox performance</h1>
-            <p>Resolution and workload across the demo inbox.</p>
+            <p>
+              {s.total} demo threads across {s.volume.length} active days. Resolved threads include
+              automatic actions and approvals.
+            </p>
           </div>
           <span className="pill">
             <CalendarDays />
@@ -177,11 +182,15 @@ export function Analytics({ state }: { state: State }) {
         </div>
         <div className="metrics">
           <Metric
-            name="Inbox volume"
-            value={s.total}
-            caption={s.volume.length + ' active days'}
-            icon={Inbox}
-            tone="purple"
+            name="Drafts ready"
+            value={s.ready}
+            caption={
+              state.read_only
+                ? 'One-click send disabled in read-only mode'
+                : 'For one-click send · simulated'
+            }
+            icon={Send}
+            tone="blue"
           />
           <Metric
             name="Resolution rate"
@@ -193,16 +202,16 @@ export function Analytics({ state }: { state: State }) {
           <Metric
             name="Escalated"
             value={s.count('escalated')}
-            caption="Waiting for a supervisor"
+            caption={percent(s.count('escalated') / s.total) + ' of all threads'}
             icon={ArrowUpRightFromSquare}
             tone="rose"
           />
           <Metric
-            name="Est. time saved"
+            name="Estimated time saved"
             value={s.minutes + ' min'}
             caption="5 min per auto-resolution"
             icon={Clock3}
-            tone="blue"
+            tone="orange"
           />
         </div>
         <div className="charts">
@@ -216,14 +225,34 @@ export function Analytics({ state }: { state: State }) {
               <small>{s.count('escalated')} open</small>
             </div>
             {s.escalations.map(([intent, n]) => (
-              <div key={intent} className="intent-row">
+              <button
+                key={intent}
+                className="intent-row"
+                onClick={() => inspect(intent)}
+                title="Inspect escalation reasons"
+              >
                 <Intent type={intent} />
                 <div className="track">
                   <i style={{ width: (n / s.escalations[0][1]) * 100 + '%' }} />
                 </div>
                 <b>{n}</b>
-              </div>
+                <ArrowUpRight />
+              </button>
             ))}
+            {intentFilter && (
+              <Modal title={readable(intentFilter) + ' escalations'} close={() => inspect('')}>
+                {state.threads
+                  .filter((t) => t.status === 'escalated' && t.result.intent === intentFilter)
+                  .map((t) => (
+                    <button key={t.email.id} className="miss" onClick={() => goThread(t.email.id)}>
+                      <b>
+                        {t.email.subject} <ArrowUpRight />
+                      </b>
+                      <small>{primary(t).reasons.join(' ')}</small>
+                    </button>
+                  ))}
+              </Modal>
+            )}
             {!s.escalations.length && <p>All escalations have been reviewed.</p>}
           </div>
           <div className="card chart">

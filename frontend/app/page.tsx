@@ -1,6 +1,16 @@
 'use client'
 import { useEffect, useState } from 'react'
-import { ArrowLeft, Check, PanelLeft, RotateCcw, Send, Sparkles, SquarePen, X } from 'lucide-react'
+import {
+  ArrowLeft,
+  Check,
+  CircleAlert,
+  PanelLeft,
+  RotateCcw,
+  Send,
+  Workflow,
+  SquarePen,
+  X,
+} from 'lucide-react'
 import {
   api,
   blank,
@@ -9,9 +19,10 @@ import {
   pending,
   request,
   reviewLocally,
+  sendLocally,
   type Filters,
 } from '@/lib/inbox'
-import type { Decision, Email, Page, State } from '@/lib/types'
+import type { Decision, Email, Page, State, Thread } from '@/lib/types'
 import { Sidebar } from '@/components/sidebar'
 import InboxList from '@/components/inbox'
 import ThreadView from '@/components/thread'
@@ -121,8 +132,12 @@ export default function App() {
     [mobile, menu] = useState(false)
   const [modal, dialog] = useState<'reset' | 'test' | null>(null)
   const [review, open] = useState<ReviewItem | null>(null)
-  const [toast, notify] = useState('')
+  const [toast, setToast] = useState<{ message: string; error: boolean }>()
+  function notify(message: string, error = false) {
+    setToast({ message, error })
+  }
   const [resetting, resetBusy] = useState(false)
+  const [sending, sendBusy] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -146,26 +161,37 @@ export default function App() {
         document.getElementById('search')?.focus()
       }
     }
+    const compact = matchMedia('(max-width: 1100px)')
+    const closeMenu = () => menu(false)
+    compact.addEventListener('change', closeMenu)
     window.addEventListener('hashchange', hash)
     window.addEventListener('keydown', key)
     const timer = setTimeout(hash, 0)
     return () => {
       active = false
       clearTimeout(timer)
+      compact.removeEventListener('change', closeMenu)
       window.removeEventListener('hashchange', hash)
       window.removeEventListener('keydown', key)
     }
   }, [])
   useEffect(() => {
     if (!toast) return
-    const timer = setTimeout(() => notify(''), 3800)
+    const timer = setTimeout(() => setToast(undefined), 3800)
     return () => clearTimeout(timer)
   }, [toast])
   if (!session)
     return (
-      <div className="loading">
-        <Sparkles />
+      <div className="loading" role="status">
+        <Workflow />
         {failure ? 'Unable to load the inbox.' : 'Opening inbox…'}
+        {!failure && (
+          <span className="skeleton" aria-hidden>
+            <i />
+            <i />
+            <i />
+          </span>
+        )}
         {failure && (
           <button className="btn" onClick={() => location.reload()}>
             Retry
@@ -213,6 +239,21 @@ export default function App() {
         ' · Saved to audit log',
     )
   }
+  async function send(thread: Thread) {
+    sendBusy(true)
+    try {
+      const id = thread.email.id
+      const updated = bundled
+        ? sendLocally(state, id, new Date())
+        : await request(api + '/api/threads/' + id + '/send', { run_id: state.run_id })
+      setSession({ state: updated, bundled })
+      notify('Simulated send recorded · No email left the demo')
+    } catch (err) {
+      notify((err as Error).message, true)
+    } finally {
+      sendBusy(false)
+    }
+  }
   async function reset() {
     resetBusy(true)
     try {
@@ -222,7 +263,7 @@ export default function App() {
       flip(false)
       notify('Demo inbox restored')
     } catch (err) {
-      notify((err as Error).message)
+      notify((err as Error).message, true)
     } finally {
       dialog(null)
       resetBusy(false)
@@ -257,7 +298,7 @@ export default function App() {
           update({ ...blank, status })
         }}
       />
-      <main>
+      <main inert={mobile || sending}>
         <header>
           <button
             className="icon toggle"
@@ -332,6 +373,8 @@ export default function App() {
                 index={index}
                 count={list.length}
                 readOnly={read_only}
+                send={send}
+                sending={sending}
                 review={(thread, choice) => open({ thread, choice })}
               />
             ) : (
@@ -369,10 +412,10 @@ export default function App() {
       {modal === 'test' && <TestEmail submit={submit} close={() => dialog(null)} />}
       {review && <ReviewModal {...review} close={() => open(null)} save={save} />}
       {toast && (
-        <div role="status" className="toast">
-          <Check />
-          {toast}
-          <button onClick={() => notify('')} aria-label="Dismiss">
+        <div role={toast.error ? 'alert' : 'status'} className="toast">
+          {toast.error ? <CircleAlert /> : <Check />}
+          {toast.message}
+          <button onClick={() => setToast(undefined)} aria-label="Dismiss">
             <X />
           </button>
         </div>

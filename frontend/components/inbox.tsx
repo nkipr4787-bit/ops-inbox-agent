@@ -19,7 +19,7 @@ import {
   type Filters,
 } from '@/lib/inbox'
 import type { Thread } from '@/lib/types'
-import { Avatar, Intent, Modal, Urgency } from './ui'
+import { Avatar, Intent, Modal, StatusTag, Urgency } from './ui'
 
 type Props = {
   threads: Thread[]
@@ -134,6 +134,15 @@ export function SearchBox({
     </div>
   )
 }
+// Prefer a complete sentence, otherwise end the preview at a word boundary.
+function excerpt(body: string) {
+  const text = body.replace(/^(Hi[^\n]{0,30}|Hello|Morning accounts),\s*/, '').trim()
+  const first = text.split(/(?<=[.!?])\s/, 1)[0]
+  if (first.length <= 48) return first
+  const end = first.lastIndexOf(' ', 47)
+  return end > 0 ? first.slice(0, end).replace(/\s+\([^)]*$/, '') + '…' : first
+}
+
 export default function InboxList({
   threads,
   visible,
@@ -206,17 +215,11 @@ export default function InboxList({
                 </time>
               </span>
               <span className="subject truncate">{e.subject || '(No subject)'}</span>
-              <span className="excerpt truncate">
-                {e.body.replace(/^(Hi[^\n]{0,30}|Hello|Morning accounts),\s*/, '')}
-              </span>
+              <span className="excerpt truncate">{excerpt(e.body)}</span>
               <span className="badges line">
                 <Intent type={r.intent} />
                 <Urgency level={r.urgency} />
-                <i
-                  className={'dot ' + status}
-                  aria-label={statusNames[status]}
-                  title={statusNames[status]}
-                />
+                <StatusTag status={status} compact />
               </span>
             </span>
           </button>

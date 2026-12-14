@@ -15,7 +15,7 @@ from .database import Message, Workspace, connect, transaction
 from .providers import FakeProvider, Provider, get_provider
 from .schemas import Email
 from .seed import initialise
-from .service import Review, State, ingest, record, review, state
+from .service import Review, RunRequest, State, ingest, record, review, send_draft, state
 
 LOCAL_ORIGINS = "http://localhost:3000,http://127.0.0.1:3000"
 
@@ -79,7 +79,7 @@ def create_app(*, database_url: str | None = None, provider: Provider | None = N
                 )
             ):
                 raise HTTPException(409, "That message ID already exists.")
-            ingest(db, workspace.run_id, email, triage(email, provider))
+            ingest(db, workspace.run_id, email, triage(email, provider, timed=True))
             return state(db, workspace, read_only)
 
     @api.post("/api/threads/{thread_id}/decision")
@@ -87,6 +87,13 @@ def create_app(*, database_url: str | None = None, provider: Provider | None = N
         with transaction(engine, write=True) as db:
             workspace = db.get(Workspace, 1)
             review(db, workspace, thread_id, request)
+            return state(db, workspace, read_only)
+
+    @api.post("/api/threads/{thread_id}/send")
+    def simulate_send(thread_id: str, request: RunRequest) -> State:
+        with transaction(engine, write=True) as db:
+            workspace = db.get(Workspace, 1)
+            send_draft(db, workspace, thread_id, request.run_id)
             return state(db, workspace, read_only)
 
     @api.post("/api/reset")

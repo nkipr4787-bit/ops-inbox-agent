@@ -33,8 +33,12 @@ class Decision(Record):
         return self
 
 
-class Review(Decision):
+class RunRequest(Record):
     run_id: str = Field(min_length=1, max_length=64)
+
+
+class Review(Decision, RunRequest):
+    pass
 
 
 class Thread(Record):
@@ -66,6 +70,16 @@ class State(Record):
 
 def pending(result: Result) -> Action | None:
     return next((a for a in result.actions if a.verdict == "approval"), None)
+
+
+def ready_to_send(result: Result) -> bool:
+    # Only a single communication proposal can be fulfilled by a reply.
+    return (
+        bool(result.draft.strip())
+        and len(result.actions) == 1
+        and result.actions[0].verdict == "draft"
+        and result.actions[0].kind in {"draft_reply", "request_missing_document", "chase_supplier"}
+    )
 
 
 def status(result: Result, decision: Decision | None) -> str:
@@ -233,22 +247,17 @@ def check_edit(result: Result, action: Action, decision: Decision):
         raise HTTPException(422, "Amounts are locked. Reject the proposal if the amount is wrong.")
 
 
-def decide(
+def record_decision(
     db: Session,
     scope: str,
     thread_id: str,
-    result: Result,
+    action: Action,
     decision: Decision,
     *,
     simulated_at: datetime | None = None,
-):
-    action = pending(result)
-    if action is None:
-        raise HTTPException(409, "This message has no pending action.")
-    if decision.choice == "edit":
-        check_edit(result, action, decision)
+) -> datetime:
     name = {
-        "approve": "Action approved",
+        "approve": "Draft approved" if action.verdict == "draft" else "Action approved",
         "edit": "Edited and approved",
         "reject": "Action rejected",
     }
@@ -269,14 +278,32 @@ def decide(
         },
         decision=True,
     )
+    return at
+
+
+def decide(
+    db: Session,
+    scope: str,
+    thread_id: str,
+    result: Result,
+    decision: Decision,
+    *,
+    simulated_at: datetime | None = None,
+):
+    action = pending(result)
+    if action is None:
+        raise HTTPException(409, "This message has no pending action.")
+    if decision.choice == "edit":
+        check_edit(result, action, decision)
+    at = record_decision(db, scope, thread_id, action, decision, simulated_at=simulated_at)
     if decision.choice != "reject":
         if decision.description:
             action = action.model_copy(update={"description": decision.description})
         apply_action(db, scope, thread_id, at, action)
 
 
-def review(db: Session, workspace: Workspace, thread_id: str, request: Review):
-    if request.run_id != workspace.run_id:
+def unreviewed_result(db: Session, workspace: Workspace, thread_id: str, run_id: str) -> Result:
+    if run_id != workspace.run_id:
         raise HTTPException(409, "This demo has been reset. Refresh before reviewing.")
     scopes = [workspace.seed_id, workspace.run_id]
     message = db.scalar(
@@ -295,5 +322,34 @@ def review(db: Session, workspace: Workspace, thread_id: str, request: Review):
         )
     ):
         raise HTTPException(409, "This action has already been reviewed.")
+    return Result.model_validate(message.result)
+
+
+def review(db: Session, workspace: Workspace, thread_id: str, request: Review):
+    result = unreviewed_result(db, workspace, thread_id, request.run_id)
     decision = Decision.model_validate(request.model_dump(exclude={"run_id"}))
-    decide(db, workspace.run_id, thread_id, Result.model_validate(message.result), decision)
+    decide(db, workspace.run_id, thread_id, result, decision)
+
+
+def send_draft(db: Session, workspace: Workspace, thread_id: str, run_id: str):
+    """Record a human-initiated simulation using only the stored reply."""
+    result = unreviewed_result(db, workspace, thread_id, run_id)
+    if not ready_to_send(result):
+        raise HTTPException(409, "This thread has no draft ready to send.")
+    decision = Decision(choice="approve", reason="Approved the draft for simulated delivery.")
+    at = record_decision(db, run_id, thread_id, result.actions[0], decision)
+    record(
+        db,
+        run_id,
+        thread_id,
+        at,
+        "system",
+        "Simulated send",
+        "Reply recorded in the demo. No email was sent.",
+        {
+            "tool": "send_reply",
+            "params": {"draft": result.draft},
+            "verdict": "draft",
+            "simulated": True,
+        },
+    )

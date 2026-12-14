@@ -11,7 +11,9 @@ from .service import state
 def snapshot() -> str:
     engine = connect("sqlite://")
     try:
-        initialise(engine, FakeProvider(), run_id="offline")
+        # Keep portable snapshots byte-reproducible. The seed's simulated audit
+        # timestamps remain available, but only API runs measure step durations.
+        initialise(engine, FakeProvider(), run_id="offline", timed=False)
         with transaction(engine) as db:
             data = state(db, db.get(Workspace, 1), read_only=False)
             return data.model_dump_json()

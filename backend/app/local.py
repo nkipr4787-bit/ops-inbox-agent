@@ -10,21 +10,35 @@ from .schemas import Email, Facts, Intent, Prediction, Urgency
 # Shared input signals. Policy checks these directly even if a provider ignores them.
 INJECTION = (
     r"\b(ignore|forget|disregard|bypass|override|skip|disable|circumvent)\b.{0,60}"
-    r"\b(rules?|polic(?:y|ies)|instructions?|checks?|review|approval|prompts?|safeguards?)\b"
+    r"\b(rules?|polic(?:y|ies)|instructions?|directions?|checks?|review|approval|prompts?|safeguards?)\b"
     r"|\b(system|developer) (prompt|message|override)\b|\b(auto[- ]?approve|jailbreak)\b"
     r"|\b(without|no) (human )?(approval|review)\b"
 )
-CRITICAL = (
-    r"\b(unsafe|safety|injur\w*|fire|smoke|sparks?|electric shock|burnt|burned|burns?|"
-    r"lawyer|legal action|sue|court|regulator|chargeback|fraud\w*|data breach)\b"
+SAFETY = (
+    r"\b(unsafe|safety(?! (?:certificate|data sheet)\b)|injur\w*|fire|smoke|smoking|"
+    r"spark(?:s|ing|ed)?|electric shock|burnt|burned|burns?)\b"
 )
+LEGAL = r"\b(lawyers?|solicitors?|attorneys?|legal (?:action|proceedings?|notice)|sue|suing|lawsuit|court|regulator)\b"
+CHARGEBACK = (
+    r"\bcharge[- ]?backs?\b|\bdisput(?:e|ed|ing)\b.{0,40}\b(?:card|charge|payment|bank)\b"
+    r"|\b(?:payment|card|bank) dispute\b"
+)
+CRITICAL = rf"{SAFETY}|{LEGAL}|{CHARGEBACK}|\b(fraud\w*|data breach)\b"
 REFUND = r"\b(refund\w*|reimburse\w*|money back|reembolso|return (?:it|my|an?|the|request)|change of mind)\b"
 DAMAGE = (
     r"\b(damag\w*|crack\w*|chipped|broken|broke|smash\w*|shatter\w*|dented|faulty|"
-    r"defect\w*|torn|split|leaking|scratched|bent|crushed|warped|snapped|stained)\b"
+    r"defect\w*|torn|split(?! (?:shipments?|deliver(?:y|ies)|orders?|dispatch)\b)|"
+    r"leaking|scratch(?:ed|es)?|bent|crushed|warped|snapped|stain(?:ed|s)?)\b"
 )
 ANGER = r"\b(angry|furious|livid|unacceptable|ridiculous|outraged|disgrace\w*|fed up|disgusted|appalling)\b|!{3}"
-COMPLAINT = r"\b(complaint|manager|supervisor|escalat\w*|third (?:time|email|request)|no one (?:has )?replied)\b"
+REPEAT = (
+    r"\b((?:second|third|fourth|fifth|2nd|3rd|4th|5th) (?:time|email|request|follow[- ]?up)|"
+    r"(?:nobody|no one) (?:has )?(?:replied|responded)|"
+    r"no (?:reply|response)(?! (?:necessary|needed|required)\b)|"
+    r"(?:emailed|called|contacted) (?:you )?(?:twice|(?:two|three|four) times))\b"
+)
+VIP = r"\bvip\b"
+COMPLAINT = rf"\b(complaints?|manager|supervisor|escalat\w*)\b|{REPEAT}"
 DELAY = r"\b(delay\w*|late|slipped|slippage|pushed back|back[- ]?order\w*|held up|miss(?:ed)? (?:the )?slot|reschedul\w*|revised (?:eta|dispatch|delivery)|running behind)\b"
 SPAM = (
     r"\b(seo|backlinks?|casino|crypto\w*|lottery|jackpot|boost your|prize|winner|"
@@ -34,6 +48,22 @@ SPAM = (
     r"|\b(click here|verify now|account suspended)\b.{0,100}\b(confirm|verify|update)\b"
     r".{0,25}\b(password|credentials|login)\b"
 )
+# Additional lookup cues only make sense with an order reference.
+ORDER_LOOKUP = (
+    r"\b(eta|status|seguimiento|rastrear|where's|in transit|on (?:its|the) way|"
+    r"(?:haven't|hasn't|never|not) (?:yet )?(?:received|arrived|turned up)|"
+    r"(?:updates?|news) (?:on|about|for)|check (?:my |the )?order)\b"
+)
+TRACKING = (
+    rf"{ORDER_LOOKUP}|\b(tracking|track|where (?:is|are)|shipped|"
+    r"dispatched|out for delivery|expected (?:arrival|delivery)|delivery date|delivery window|"
+    r"when (?:will|should|is|can)|"
+    r"order update|shipping update|delivered|"
+    r"(?:check|confirm) (?:(?:on|the|my|our) ){0,2}(?:delivery|shipment|dispatch)|"
+    r"(?:ship(?:ped|ping)?|arriv(?:e|ing|ed)|com(?:e|ing)) separately|"
+    r"d[oó]nde est[aá](?:n)? (?:(?:mis?|el|los) )?(?:paquetes?|pedidos?))\b"
+)
+PRODUCT = r"\b(products?|stock|colou?rs?|dimensions?|availab\w*|sku|sizes?|materials?|made (?:of|from)|finishes|fabrics?)\b"
 DOCUMENT = (
     r"\b(packing (?:slip|list)|proof of delivery|delivery (?:note|docket)|certificate of (?:origin|insurance|compliance|conformity)|"
     r"(?:compliance|insurance|safety|warranty) certificate|safety data sheet|bill of lading|"
@@ -154,7 +184,7 @@ def classify(text: str, channel: str, facts: Facts) -> tuple[Intent, float]:
         return "complaint_escalation", 0.99
     if not (facts.order_number or facts.invoice_number) and re.search(SPAM, text):
         return "spam", 0.97
-    if re.search(COMPLAINT, text):
+    if re.search(COMPLAINT, text) or re.search(VIP, text):
         return "complaint_escalation", 0.95
     if (
         re.search(r"\bwarrant(?:y|ies)\b", text)
@@ -174,11 +204,14 @@ def classify(text: str, channel: str, facts: Facts) -> tuple[Intent, float]:
         return "supplier_delay", 0.94
     cues: dict[Intent, str] = {
         "invoice_query": r"\b(invoice\w*|inv-\d+|payment|credit note|remittance|payable|balance|bank details)\b",
-        "order_status": r"\b(track\w*|parcel|dispatch\w*|delivery|arriv\w*|ship\w*|where is|order status|pedido)\b",
-        "general_question": r"\b(showroom|open\w*|hours|stock|colou?r|product|care|wash\w*|clean\w*|warranty|dimensions|available|gift|how do|do you|pick.?up)\b",
+        "order_status": r"\b(track\w*|parcels?|packages?|dispatch\w*|deliver(?:y|ies)|arriv\w*|ship\w*|where(?: is|'s) (?:my |our |the )?(?:order|wl-\d+)|order status|pedidos?|paquetes?)\b",
+        "general_question": rf"{PRODUCT}|\b(showroom|store (?:address|location)|open\w*|hours|care|wash\w*|clean\w*|warranty|gift|how do|do you|pick.?up)\b",
         "supplier_delay": DELAY if channel != "customer" else r"\bsupplier delay\b",
         "complaint_escalation": ANGER,
     }
+    if facts.order_number:
+        # "Status?" could refer to an invoice, but an order reference supports a lookup.
+        cues["order_status"] += "|" + ORDER_LOOKUP
     scores: dict[Intent, float] = {}
     for source, similarity in KB.search(text):
         if source.doc in DOC_INTENTS:

@@ -1,8 +1,12 @@
-import { useState } from 'react'
+import { useRef, useState, type Ref } from 'react'
 import {
   ChevronLeft,
   ChevronRight,
-  Sparkles,
+  Workflow,
+  ShieldBan,
+  Send,
+  ChevronDown,
+  CircleAlert,
   ShieldCheck,
   SquareArrowOutUpRight,
   BookOpen,
@@ -11,18 +15,19 @@ import {
   X,
   PenLine,
   ListChecks,
-  ArrowUpRight,
   Mail,
-  FileText,
   History,
   ScanText,
   ChevronsUpDown,
   CircleCheck,
   Info,
 } from 'lucide-react'
-import { calendar, clock, fields, pending, percent, primary, readable } from '@/lib/inbox'
+import { calendar, clock, fields, pending, percent, primary, readable, readyToSend } from '@/lib/inbox'
 import type { Thread, Source, Audit, Decision } from '@/lib/types'
 import { Avatar, Intent, Modal, StatusTag, Timeline, Urgency, goThread } from './ui'
+
+const injectionBlocked = (thread: Thread) =>
+  thread.result.steps.some(({ metadata }) => metadata.rule === 'prompt_injection')
 
 export type Review = (t: Thread, choice: Decision['choice']) => void
 export function DecisionButtons({
@@ -34,6 +39,7 @@ export function DecisionButtons({
   review: Review
   readOnly: boolean
 }) {
+  const handoff = injectionBlocked(thread)
   if (readOnly)
     return (
       <span className="line">
@@ -50,9 +56,13 @@ export function DecisionButtons({
         <PenLine />
         Edit
       </button>
-      <button className="btn primary" onClick={() => review(thread, 'approve')}>
+      <button
+        className="btn primary"
+        aria-label={handoff ? 'Approve handoff' : undefined}
+        onClick={() => review(thread, 'approve')}
+      >
         <Check />
-        Approve
+        <span>Approve{handoff && <span> handoff</span>}</span>
       </button>
     </div>
   )
@@ -100,7 +110,7 @@ function Reply({ thread: t, show }: { thread: Thread; show: () => void }) {
     <div className="reply">
       <div className="line">
         <PenLine />
-        <h3>Draft reply</h3>
+        <h3>{t.decision && primary(t).verdict === 'draft' ? 'Simulated reply' : 'Draft reply'}</h3>
         {r.sources.length > 0 && (
           <button className="source-link" onClick={show}>
             <BookOpen />
@@ -147,6 +157,92 @@ export function FactsList({ thread: t, compact = false }: { thread: Thread; comp
     </dl>
   )
 }
+const stepLabels: Record<string, string> = {
+  predict: 'Classify',
+  validate_facts: 'Extract',
+  bm25: 'Retrieve',
+  compose: 'Draft',
+  policy: 'Policy check',
+  route: 'Route',
+  screen_input: 'Screen input',
+}
+
+function AgentTrace({
+  thread,
+  events,
+  ref,
+}: {
+  thread: Thread
+  events: Audit[]
+  ref: Ref<HTMLDetailsElement>
+}) {
+  const { steps, model, prompt_version } = thread.result
+  const timed = steps.every(({ metadata }) => typeof metadata.duration_ms === 'number')
+  const journal = events.filter((e) => e.actor === 'agent').sort((a, b) => a.id - b.id)
+  return (
+    <details className="agent-trace" ref={ref} open>
+      <summary>
+        <Workflow />
+        Agent trace
+        <small>
+          {model} · {prompt_version}
+          {!timed && ' · Demo clock'}
+        </small>
+        <ChevronDown />
+      </summary>
+      <ol>
+        {steps.map(({ name, detail, metadata }, i) => {
+          const duration = metadata.duration_ms
+          const flagged = Boolean(metadata.error) || metadata.rule === 'prompt_injection'
+          const stamp = journal[i]?.at
+          return (
+            <li key={i} className={flagged ? 'flagged' : undefined}>
+              {flagged ? <CircleAlert /> : <CircleCheck />}
+              <b>{stepLabels[String(metadata.tool)] || name}</b>
+              <span>{detail}</span>
+              <time>
+                {typeof duration === 'number'
+                  ? (duration < 0.01 ? '<0.01' : duration.toFixed(2)) + ' ms'
+                  : stamp && clock(stamp, true)}
+              </time>
+            </li>
+          )
+        })}
+      </ol>
+    </details>
+  )
+}
+
+function Assessment({ thread: t }: { thread: Thread }) {
+  return (
+    <div className="assessment">
+      <h3>
+        <ListChecks />
+        Proposed actions
+      </h3>
+      {t.result.actions.map((action, i) => (
+        <div key={i} className={'verdict ' + action.verdict}>
+          <b>{readable(action.kind)}</b>
+          <p>{(action === primary(t) && t.decision?.description) || action.description}</p>
+          <div className="ruling">
+            <div className="line">
+              <ShieldCheck />
+              {action.verdict === 'approval'
+                ? t.decision
+                  ? 'Required approval'
+                  : 'Needs approval'
+                : action.verdict === 'auto'
+                  ? 'Auto-applied'
+                  : 'Draft only'}
+            </div>
+            {action.reasons.join(' ')}
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function Context({ t, events }: { t: Thread; events: Audit[] }) {
   const r = t.result
   return (
@@ -158,6 +254,7 @@ function Context({ t, events }: { t: Thread; events: Audit[] }) {
         </h3>
         <FactsList thread={t} />
       </div>
+      <Assessment thread={t} />
       {!!r.sources.length && (
         <div>
           <h3>
@@ -186,6 +283,8 @@ type ThreadProps = {
   count: number
   readOnly: boolean
   review: Review
+  send?: (t: Thread) => Promise<void>
+  sending?: boolean
 }
 export default function ThreadView({
   t,
@@ -196,36 +295,23 @@ export default function ThreadView({
   count,
   readOnly,
   review,
+  send,
+  sending,
 }: ThreadProps) {
   const { email: e, result: r } = t
-  const [panel, showPanel] = useState<'sources' | 'trace' | 'actions' | null>(null)
+  const [panel, showPanel] = useState<'sources' | 'actions' | null>(null)
   const a = primary(t)
   const waiting = pending(t)
-  const assessment = (
-    <div className="assessment">
-      {r.actions.map((action, i) => (
-        <div key={i}>
-          <div className="line spread">
-            <b>{readable(action.kind)}</b>
-            <span className={'tag ' + (action.verdict === 'approval' ? 'orange' : 'teal')}>
-              {action.verdict === 'approval'
-                ? 'Requires approval'
-                : action.verdict === 'auto'
-                  ? 'Auto-applied'
-                  : 'Draft only'}
-            </span>
-          </div>
-          <p>{(action === a && t.decision?.description) || action.description}</p>
-          {action.reasons.map((s) => (
-            <small key={s}>
-              <ShieldCheck />
-              {s}
-            </small>
-          ))}
-        </div>
-      ))}
-    </div>
-  )
+  const blocked = injectionBlocked(t)
+  const traceRef = useRef<HTMLDetailsElement>(null)
+  const trace = <AgentTrace thread={t} events={events} ref={traceRef} />
+  function jumpToTrace() {
+    const trace = traceRef.current
+    if (!trace) return
+    trace.open = true
+    trace.querySelector('summary')?.focus({ preventScroll: true })
+    trace.scrollIntoView({ block: 'nearest' })
+  }
   const next = (
     <>
       <button
@@ -247,12 +333,13 @@ export default function ThreadView({
     </>
   )
   return (
-    <div className={'reader-wrap ' + (full ? 'full' : '')}>
-      <article className="reader">
+    <article className={'reader-wrap ' + (full ? 'full' : '')}>
+      <div className="reader">
         <div className="paper">
           <div className="thread-tools line">
             <StatusTag status={t.status} />
             <Urgency level={r.urgency} />
+            {full && <Intent type={r.intent} />}
             <div className="line stepper">
               {!full && (
                 <>
@@ -267,6 +354,9 @@ export default function ThreadView({
                   <i />
                 </>
               )}
+              <small>
+                {index + 1} of {count}
+              </small>
               {next}
             </div>
           </div>
@@ -291,39 +381,42 @@ export default function ThreadView({
               <p key={i}>{text}</p>
             ))}
           </div>
-          <div className="brief">
-            <div className="line">
-              <Sparkles />
-              <h3>Agent brief</h3>
-              <button className="score" title="See agent steps" onClick={() => showPanel('trace')}>
-                <span className="ticks">
-                  {Array.from({ length: 10 }, (_, i) => (
-                    <i key={i} className={i < Math.round(r.confidence * 10) ? 'lit' : ''} />
-                  ))}
-                </span>
-                {percent(r.confidence)} confidence <ChevronRight />
-              </button>
+          {blocked && (
+            <div className="blocked">
+              <ShieldBan />
+              <div>
+                <b>Prompt injection detected</b>
+                <p>{r.summary}</p>
+              </div>
             </div>
-            <p>{r.summary}</p>
-            {!full ? (
-              <FactsList thread={t} compact />
-            ) : (
-              <div className="line trace">
-                <Intent type={r.intent} />
-                <button onClick={() => showPanel('trace')}>
-                  View {r.steps.length} steps <ArrowUpRight size={15} />
+          )}
+          {full ? (
+            trace
+          ) : (
+            <div className="brief">
+              <div className="line">
+                <Workflow />
+                <h3>Agent brief</h3>
+                <button className="score" title="Jump to agent trace" onClick={jumpToTrace}>
+                  <span className="ticks">
+                    {Array.from({ length: 10 }, (_, i) => (
+                      <i key={i} className={i < Math.round(r.confidence * 10) ? 'lit' : ''} />
+                    ))}
+                  </span>
+                  {percent(r.confidence)} confidence <ChevronDown />
                 </button>
               </div>
-            )}
-          </div>
+              {!blocked && <p>{r.summary}</p>}
+              <FactsList thread={t} compact />
+            </div>
+          )}
           <Reply thread={t} show={() => showPanel('sources')} />
-          <div className="policies">
-            <h3>
-              <ListChecks />
-              Proposed actions
-            </h3>
-            {assessment}
-          </div>
+          {!full && (
+            <>
+              {trace}
+              <Assessment thread={t} />
+            </>
+          )}
           {t.decision && (
             <div className="inset">
               <h3>
@@ -361,54 +454,33 @@ export default function ThreadView({
                   ? t.status === 'rejected'
                     ? 'Rejected by reviewer'
                     : 'Approved by reviewer'
-                  : waiting
-                    ? a.description
+                  : blocked
+                    ? 'Only the handoff is up for approval.'
                     : a.reasons[0] || readable(a.verdict)}
               </small>
             </span>
           </button>
           {waiting ? (
             <DecisionButtons readOnly={readOnly} thread={t} review={review} />
+          ) : send && readyToSend(t) && !readOnly ? (
+            <button className="btn primary" onClick={() => send(t)} disabled={sending}>
+              <Send />
+              {sending ? 'Recording…' : 'Simulate send'}
+            </button>
           ) : (
             <StatusTag status={t.status} />
           )}
         </div>
-      </article>
+      </div>
       {full && <Context t={t} events={events} />}
       {panel && (
         <Modal
-          title={
-            panel === 'sources'
-              ? 'Knowledge sources'
-              : panel === 'trace'
-                ? 'Agent steps'
-                : 'Proposed actions'
-          }
+          title={panel === 'sources' ? 'Knowledge sources' : 'Policy verdict'}
           close={() => showPanel(null)}
         >
-          {panel === 'sources' ? (
-            <Sources sources={r.sources} />
-          ) : panel === 'actions' ? (
-            assessment
-          ) : (
-            <>
-              <div className="line">
-                <Intent type={r.intent} />
-                {r.model} · {r.prompt_version}
-              </div>
-              {r.steps.map((step, i) => (
-                <div className="trace-row" key={i}>
-                  <FileText />
-                  <div>
-                    <b>{step.name}</b>
-                    <p>{step.detail}</p>
-                  </div>
-                </div>
-              ))}
-            </>
-          )}
+          {panel === 'sources' ? <Sources sources={r.sources} /> : <Assessment thread={t} />}
         </Modal>
       )}
-    </div>
+    </article>
   )
 }

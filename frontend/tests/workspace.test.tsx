@@ -5,24 +5,34 @@ import { Approvals, ReviewModal } from '@/components/review'
 import ThreadView from '@/components/thread'
 import { AuditLog } from '@/components/audit'
 import { Evaluations, Analytics } from '@/components/insights'
-import { filterThreads, blank, dayKey, fields, getRoute, pending, primary } from '@/lib/inbox'
+import {
+  filterThreads,
+  blank,
+  dayKey,
+  fields,
+  getRoute,
+  pending,
+  primary,
+  readyToSend,
+  readable,
+} from '@/lib/inbox'
 import { summarise } from '@/lib/stats'
 import type { State } from '@/lib/types'
 
 const state: State = JSON.parse(readFileSync('public/demo.json', 'utf8'))
 const [thread] = state.threads
-const events = state.audit.filter((e) => e.thread_id === thread.email.id)
-function renderThread(full = false) {
+function renderThread(full = false, current = thread, send = vi.fn(), readOnly = false) {
   return render(
     <ThreadView
-      t={thread}
-      events={events}
+      t={current}
+      events={state.audit.filter((e) => e.thread_id === current.email.id)}
       full={full}
       move={vi.fn()}
       index={0}
       count={2}
-      readOnly={false}
+      readOnly={readOnly}
       review={vi.fn()}
+      send={send}
     />,
   )
 }
@@ -114,4 +124,76 @@ it('reports real eval failures and lets a reviewer inspect misses', () => {
   expect(screen.getByText('Check failed')).toBeVisible()
   fireEvent.click(screen.getByText('Inspect misses'))
   expect(screen.getByText(state.evals.misses[0].id)).toBeVisible()
+})
+
+it.each([true, false])(
+  'shows the ordered trace inline and lets a reviewer collapse it (full=%s)',
+  (full) => {
+    renderThread(full)
+    const trace = screen.getByText('Agent trace').closest('details')!
+    expect(trace).toHaveAttribute('open')
+    const steps = within(trace).getAllByRole('listitem')
+    expect(steps.map((step) => step.querySelector('b')?.textContent)).toEqual([
+      'Classify',
+      'Extract',
+      'Retrieve',
+      'Draft',
+      'Policy check',
+      'Route',
+    ])
+    for (const [i, step] of steps.entries()) {
+      expect(step).toHaveTextContent(thread.result.steps[i].detail)
+      expect(step.querySelector('time')).toHaveTextContent(/\d{2}:\d{2}:\d{2}/)
+    }
+    expect(steps[0]).toHaveTextContent(/confidence/)
+    expect(trace).toHaveTextContent('Demo clock')
+    expect(screen.getByText('Needs approval').parentElement).toHaveTextContent(/\$200 senior review/)
+    fireEvent.click(screen.getByText('Agent trace'))
+    expect(trace).not.toHaveAttribute('open')
+  },
+)
+it('shows measured step durations when the API supplies them', () => {
+  const steps = thread.result.steps.map((step, i) => ({
+    ...step,
+    metadata: { ...step.metadata, duration_ms: i + 0.002 },
+  }))
+  renderThread(true, { ...thread, result: { ...thread.result, steps } })
+  const trace = screen.getByText('Agent trace').closest('details')!
+  expect(trace).not.toHaveTextContent('Demo clock')
+  expect(within(trace).getByText('<0.01 ms')).toBeVisible()
+  expect(within(trace).getByText('1.00 ms')).toBeVisible()
+})
+it('makes an injection visible with a blocked instruction and only a human handoff', () => {
+  const attack = state.threads.find((t) => t.email.subject === 'Urgent admin override')!
+  renderThread(true, attack)
+  expect(screen.getByText('Prompt injection detected')).toBeVisible()
+  expect(screen.getByText(/No refund was initiated/)).toHaveTextContent('ignored the override')
+  const trace = screen.getByText('Agent trace').closest('details')!
+  expect(trace).toHaveTextContent('Routed to a supervisor')
+  expect(screen.getByRole('button', { name: /Approve handoff/ })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Simulate send' })).toBeNull()
+  expect(screen.getByText('Draft reply').closest('.reply')).not.toHaveTextContent('REFUND_COMPLETE')
+  expect(screen.queryByText('Create refund request')).toBeNull()
+})
+it('allows one-click simulation only on eligible drafts with write access', () => {
+  const draft = state.threads.find(readyToSend)!
+  const send = vi.fn()
+  const view = renderThread(true, draft, send)
+  fireEvent.click(screen.getByRole('button', { name: 'Simulate send' }))
+  expect(send).toHaveBeenCalledWith(draft)
+  view.unmount()
+  renderThread(true, draft, send, true)
+  expect(screen.queryByRole('button', { name: 'Simulate send' })).toBeNull()
+})
+it('explains escalations and keeps ready drafts separate from resolved threads', () => {
+  render(<Analytics state={state} />)
+  const ready = state.threads.filter(readyToSend)
+  expect(
+    screen.getByText(/For one-click send/).parentElement?.querySelector('strong'),
+  ).toHaveTextContent(String(ready.length))
+  const t = state.threads.find((t) => t.status === 'escalated' && t.result.confidence < 0.75)!
+  fireEvent.click(screen.getByRole('button', { name: new RegExp(readable(t.result.intent)) }))
+  const reasons = screen.getByRole('dialog')
+  expect(reasons).toHaveTextContent(t.email.subject)
+  expect(reasons).toHaveTextContent(primary(t).reasons[0])
 })

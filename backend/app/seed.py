@@ -51,7 +51,9 @@ def fingerprint(provider: Provider, emails: list[Email]) -> str:
     return digest.hexdigest()
 
 
-def initialise(engine: Engine, provider: Provider, *, run_id: str | None = None):
+def initialise(
+    engine: Engine, provider: Provider, *, run_id: str | None = None, timed: bool = True
+):
     emails = load_emails()
     seed_id = fingerprint(provider, emails)
     with transaction(engine, write=True, setup=True) as db:
@@ -60,7 +62,7 @@ def initialise(engine: Engine, provider: Provider, *, run_id: str | None = None)
             return
         if not db.scalar(select(Message.thread_id).where(Message.scope == seed_id).limit(1)):
             for email in sorted(emails, key=lambda e: e.received_at):
-                result = triage(email, provider)
+                result = triage(email, provider, timed=timed)
                 ingest(db, seed_id, email, result, seeded=True)
                 # Never auto-approve new messages or live provider predictions.
                 if isinstance(provider, FakeProvider) and email.id in HISTORY and pending(result):
