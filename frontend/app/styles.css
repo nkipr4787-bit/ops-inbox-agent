@@ -1836,17 +1836,62 @@ pre {
 .table {
   overflow: hidden;
 }
-.table .line {
-  padding: 19px 23px;
+.table table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  text-align: left;
+  font-size: 12.5px;
 }
-.table .intent-row {
-  grid-template-columns: minmax(165px, 1fr) minmax(50px, 0.4fr) 1fr 54px;
+.table thead th {
+  padding: 14px 19px;
+  font-size: 15px;
+  font-weight: 635;
+  letter-spacing: -0.022em;
+}
+.table tbody :is(th, td) {
   border-top: 1px solid var(--line);
-  padding: 11px 23px;
-  margin: 0;
+  padding: 6px 19px;
+}
+.scorecard thead th:first-child {
+  width: 24%;
+}
+.scorecard td,
+.scorecard thead th + th {
+  border-left: 1px solid var(--line);
+}
+.scorecard tbody th {
+  color: var(--text);
+  font-weight: 560;
+  font-size: 13.5px;
+}
+.set-score,
+.intent-score {
+  display: grid;
+  align-items: center;
+  gap: 10px;
+  grid-template-columns: 40px 1fr 49px;
+}
+.set-score {
+  grid-template-columns: 96px 1fr auto;
+}
+.set-score strong {
+  font-family: var(--display);
+  font-size: 25px;
+  font-weight: 540;
+  font-variation-settings: 'opsz' 35;
+  letter-spacing: -0.036em;
+  line-height: 1.2;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+.intent-score b {
+  text-align: right;
 }
 .table .track i {
   background: #258875;
+}
+.table td:last-child .track i {
+  background: #4583b9;
 }
 .colhead {
   font-size: 11.5px;
@@ -1865,19 +1910,23 @@ pre {
   background: #e5f0e5;
   border-color: #cedecd;
 }
-.notes strong {
-  color: var(--deep);
+.notes .chart {
+  padding: 17px 20px;
 }
-.notes p,
+.notes p {
+  font-size: 13px;
+  line-height: 1.5;
+  margin-top: 8px;
+  color: var(--text);
+}
+.notes small:first-of-type {
+  margin-top: 9px;
+}
 .modal p {
   font-size: 13px;
   line-height: 1.65;
   color: var(--text);
   margin: 12px 0;
-}
-.notes .line {
-  font-size: 12px;
-  color: var(--sub);
 }
 .miss {
   display: block;
@@ -2196,6 +2245,17 @@ button.intent-row:hover > svg {
   .breakdown {
     gap: 13px;
   }
+  .table thead th,
+  .table tbody :is(th, td) {
+    padding-inline: 12px;
+  }
+  .scorecard .line {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .breakdown thead th:first-child {
+    width: 179px;
+  }
   .event {
     grid-template-columns: 125px 98px minmax(0, 1.35fr) minmax(0, 1fr) 18px;
   }
@@ -2252,11 +2312,17 @@ button.intent-row:hover > svg {
   .metric .line {
     font-size: 12px;
   }
-  .table .intent-row {
-    padding: 12px 14px;
+}
+@media (max-width: 840px) {
+  .scorecard td {
+    vertical-align: top;
   }
-  .table .intent-row {
-    grid-template-columns: 165px 48px 1fr 47px;
+  .set-score {
+    grid-template-columns: 1fr auto;
+    gap: 3px;
+  }
+  .set-score .tag {
+    grid-column: 1 / -1;
   }
 }
 @media (max-width: 900px) {
@@ -2444,9 +2510,23 @@ button.intent-row:hover > svg {
   .metric strong {
     font-size: 25px;
   }
-  .table .intent-row {
-    grid-template-columns: minmax(155px, 1fr) 56px 58px;
-    gap: 8px;
+  .scorecard thead th:first-child {
+    width: 30%;
+  }
+  .table thead th {
+    font-size: 13px;
+  }
+  .scorecard tbody th {
+    font-size: 12px;
+  }
+  .scorecard .text-link {
+    font-size: 12px;
+    text-align: left;
+  }
+  .intent-score {
+    display: flex;
+    justify-content: space-between;
+    gap: 3px;
   }
   .table .track {
     display: none;
@@ -2538,16 +2618,51 @@ button.intent-row:hover > svg {
     min-width: 40%;
   }
 }
+@media (max-width: 550px) {
+  .table thead th,
+  .table tbody :is(th, td) {
+    padding: 9px 7px;
+  }
+  .scorecard .metric-icon,
+  .scorecard .text-link svg {
+    display: none;
+  }
+  .set-score,
+  .intent-score {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .set-score strong {
+    font-size: 20px;
+  }
+  .set-score .tag {
+    font-size: 10.5px;
+    padding-inline: 4px;
+  }
+  .breakdown thead th:first-child {
+    width: 41%;
+  }
+  .breakdown .intent {
+    text-align: left;
+    white-space: normal;
+  }
+  .table th {
+    overflow-wrap: anywhere;
+  }
+}
 @media (max-width: 400px) {
+  .breakdown thead th {
+    font-size: 11.5px;
+  }
+  .breakdown thead th:first-child {
+    width: 39%;
+  }
   .badges {
     gap: 7px;
   }
   .tabs {
     gap: 9px;
-  }
-  .table .intent-row {
-    padding: 10px;
-    grid-template-columns: minmax(135px, 1fr) 42px 46px;
   }
   .actions .btn {
     padding: 0 7px;

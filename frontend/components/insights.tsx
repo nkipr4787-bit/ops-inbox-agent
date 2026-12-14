@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 import type { LucideIcon } from 'lucide-react'
-import type { State, Evals, Scores } from '@/lib/types'
+import type { State, Evals, EvalSet, Scores } from '@/lib/types'
 import { calendar, percent, primary, readable, statusNames } from '@/lib/inbox'
 import { summarise } from '@/lib/stats'
 import { Intent, Modal, goThread } from './ui'
@@ -48,11 +48,12 @@ function Metric({
   )
 }
 
-const metrics: [keyof Scores, string, LucideIcon, string][] = [
-  ['intent_accuracy', 'Intent accuracy', Target, 'rust'],
-  ['urgency_accuracy', 'Urgency accuracy', Signal, 'blue'],
-  ['extraction_accuracy', 'Field accuracy', Braces, 'orange'],
-  ['policy_violations', 'Policy violations', ShieldCheck, 'teal'],
+const metrics: [keyof Scores, string, LucideIcon, string, keyof EvalSet['counts'] | null][] = [
+  ['intent_accuracy', 'Intent accuracy', Target, 'rust', 'intent_correct'],
+  ['urgency_accuracy', 'Urgency accuracy', Signal, 'blue', 'urgency_correct'],
+  ['extraction_accuracy', 'Field accuracy', Braces, 'orange', 'fields_correct'],
+  ['routing_accuracy', 'Action routing', GitBranch, 'slate', 'routing_correct'],
+  ['policy_violations', 'Policy violations', ShieldCheck, 'teal', null],
 ]
 function Volume({ volume }: { volume: ReturnType<typeof summarise>['volume'] }) {
   const max = Math.max(...volume.map(([, v]) => v.ops + v.supplier + v.customer))
@@ -162,7 +163,7 @@ function Distribution({ s }: { s: ReturnType<typeof summarise> }) {
 export function Analytics({ state }: { state: State }) {
   const [intentFilter, inspect] = useState('')
   const s = summarise(state.threads),
-    e = state.evals
+    e = state.evals.development
   return (
     <div className="page">
       <div className="page-inner">
@@ -257,17 +258,19 @@ export function Analytics({ state }: { state: State }) {
           </div>
           <div className="card chart">
             <div className="line spread">
-              <h3>Latest eval</h3>
+              <h3 title="Development set">Latest eval</h3>
               <a className="text-link" href="#evals">
                 See results <ArrowUpRight />
               </a>
             </div>
-            {metrics.map(([key, name]) => (
-              <div className="eval-line" key={key}>
-                {name}
-                <b>{key === 'policy_violations' ? e[key] : percent(e[key])}</b>
-              </div>
-            ))}
+            {metrics
+              .filter(([key]) => key !== 'routing_accuracy')
+              .map(([key, name]) => (
+                <div className="eval-line" key={key}>
+                  {name}
+                  <b>{key === 'policy_violations' ? e[key] : percent(e[key])}</b>
+                </div>
+              ))}
           </div>
         </div>
       </div>
@@ -275,9 +278,123 @@ export function Analytics({ state }: { state: State }) {
   )
 }
 
+const sets = [
+  ['development', 'Development'],
+  ['holdout', 'Held-out'],
+] as const
+type SetKey = (typeof sets)[number][0]
+
+function Score({ metric, report }: { metric: (typeof metrics)[number]; report: EvalSet }) {
+  const [key, , , , count] = metric
+  const score = report[key]
+  const gate = report.thresholds[key]
+  const violations = key === 'policy_violations'
+  const total = key === 'extraction_accuracy' ? report.counts.fields_total : report.total
+  return (
+    <td>
+      <div className="set-score">
+        <strong>{violations ? score : (score * 100).toFixed(2) + '%'}</strong>
+        <small>{count ? report.counts[count] + ' / ' + total : 'of ' + total + ' emails'}</small>
+        {gate !== undefined && (
+          <span className={'tag ' + ((violations ? score <= gate : score >= gate) ? 'teal' : 'rose')}>
+            Gate {violations ? '≤ ' + gate : '≥ ' + percent(gate)}
+          </span>
+        )}
+      </div>
+    </td>
+  )
+}
+
+function AccuracyByIntent({ evals }: { evals: Evals }) {
+  const intents = new Set(sets.flatMap(([key]) => evals[key].by_intent.map((row) => row.intent)))
+  return (
+    <div className="card table">
+      <table aria-label="Accuracy by intent">
+        <thead>
+          <tr>
+            <th scope="col">Accuracy by intent</th>
+            {sets.map(([key, label]) => (
+              <th key={key} scope="col">
+                {label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {[...intents].map((intent) => (
+            <tr key={intent}>
+              <th scope="row">
+                <Intent type={intent} />
+              </th>
+              {sets.map(([key]) => {
+                const row = evals[key].by_intent.find((r) => r.intent === intent)
+                if (!row) return <td key={key}>—</td>
+                const rate = row.correct / row.total
+                return (
+                  <td key={key}>
+                    <div className="intent-score">
+                      <span>
+                        {row.correct} / {row.total}
+                      </span>
+                      <div className="track">
+                        <i style={{ width: rate * 100 + '%' }} />
+                      </div>
+                      <b>{percent(rate)}</b>
+                    </div>
+                  </td>
+                )
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function Misses({ report, inbox, close }: { report: EvalSet; inbox: boolean; close: () => void }) {
+  return (
+    <Modal title={inbox ? 'Development set misses' : 'Held-out set misses'} close={close}>
+      <p>
+        {inbox
+          ? 'Open a message to see the inbox prediction. The inbox and evaluation can use different models.'
+          : 'Held-out emails are separate from the demo inbox. Each entry shows what the agent missed.'}
+      </p>
+      {report.misses.map((m) => (
+        <div key={m.id} className="miss">
+          {inbox ? (
+            <button className="text-link" onClick={() => goThread(m.id)}>
+              {m.id} <ArrowUpRight />
+            </button>
+          ) : (
+            <b>{m.id}</b>
+          )}
+          {m.intent && (
+            <small>
+              Intent · expected {readable(m.intent.expected)}, got {readable(m.intent.actual)}
+            </small>
+          )}
+          {m.urgency && (
+            <small>
+              Urgency · expected {m.urgency.expected}, got {m.urgency.actual}
+            </small>
+          )}
+          {m.fields && <small>Fields · {m.fields.join(', ')}</small>}
+          {m.routing && (
+            <small>
+              Expected {m.routing.expected.join(' · ')}. Got {m.routing.actual.flat().join(' · ')}
+            </small>
+          )}
+          {m.policy && <small>{m.policy.join(', ')}</small>}
+        </div>
+      ))}
+      {!report.misses.length && <p>No misses on this run.</p>}
+    </Modal>
+  )
+}
+
 export function Evaluations({ evals: e }: { evals: Evals }) {
-  const [misses, show] = useState(false)
-  const counts = e.counts
+  const [misses, show] = useState<SetKey | null>(null)
   return (
     <div className="page">
       <div className="page-inner">
@@ -285,7 +402,8 @@ export function Evaluations({ evals: e }: { evals: Evals }) {
           <div>
             <h1>Agent evaluations</h1>
             <p>
-              Latest run on {e.total} labelled synthetic emails · {e.model}
+              Both sets are synthetic. We tuned the local rules on the development emails and wrote
+              the held-out emails afterwards.
             </p>
           </div>
           <span className={'pill ' + (e.passed ? 'teal' : 'rose')}>
@@ -293,115 +411,79 @@ export function Evaluations({ evals: e }: { evals: Evals }) {
             {e.passed ? 'All checks passed' : 'Check failed'}
           </span>
         </div>
-        <div className="metrics">
-          {metrics.map(([key, name, icon, tone], i) => (
-            <Metric
-              key={key}
-              name={name}
-              value={i === 3 ? e[key] : (e[key] * 100).toFixed(2) + '%'}
-              caption={
-                i === 3
-                  ? 'Maximum ' + e.thresholds[key] + ' permitted'
-                  : [counts.intent_correct, counts.urgency_correct, counts.fields_correct][i] +
-                    ' / ' +
-                    (i === 2 ? counts.fields_total : e.total) +
-                    ' · Target ≥ ' +
-                    percent(e.thresholds[key])
-              }
-              icon={icon}
-              tone={tone}
-            />
-          ))}
+        <div className="card table">
+          <table className="scorecard" aria-label="Evaluation results">
+            <thead>
+              <tr>
+                <th scope="col">Metric</th>
+                {sets.map(([key, label]) => (
+                  <th scope="col" key={key}>
+                    <div className="line spread">
+                      <span>
+                        {label} set ({e[key].total})
+                      </span>
+                      <button
+                        className="text-link"
+                        aria-label={'Inspect ' + label.toLowerCase() + ' misses'}
+                        onClick={() => show(key)}
+                      >
+                        Inspect misses <ArrowUpRight />
+                      </button>
+                    </div>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {metrics.map((metric) => {
+                const [name, label, Icon, tone] = metric
+                return (
+                  <tr key={name}>
+                    <th scope="row">
+                      <span className="line">
+                        <span className={'metric-icon ' + tone}>
+                          <Icon />
+                        </span>
+                        {label}
+                      </span>
+                    </th>
+                    {sets.map(([key]) => (
+                      <Score key={key} metric={metric} report={e[key]} />
+                    ))}
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
         </div>
         <div className="breakdown">
-          <div className="card table">
-            <div className="line spread">
-              <h3>Accuracy by intent</h3>
-              <small>{e.by_intent.length} classes</small>
-            </div>
-            <div className="intent-row colhead">
-              <span>Gold intent</span>
-              <span>Correct</span>
-              <span>Accuracy</span>
-            </div>
-            {e.by_intent.map(({ intent, correct, total }) => (
-              <div className="intent-row" key={intent}>
-                <Intent type={intent} />
-                <span>
-                  {correct} / {total}
-                </span>
-                <div className="track">
-                  <i style={{ width: (correct / total) * 100 + '%' }} />
-                </div>
-                <b>{percent(correct / total)}</b>
-              </div>
-            ))}
-          </div>
+          <AccuracyByIntent evals={e} />
           <div className="notes">
             <div className="card chart">
               <h3>
-                <GitBranch />
-                Action routing
+                <ShieldCheck /> Run checks
               </h3>
-              <strong>{(e.routing_accuracy * 100).toFixed(2)}%</strong>
               <p>
-                {counts.routing_correct} of {e.total} proposals matched both the expected action and its
-                approval rule.
+                Both sets require zero policy violations. Only the development set has accuracy targets
+                and requires zero provider fallbacks.
               </p>
-              <button className="btn" onClick={() => show(true)}>
-                Inspect misses <ArrowUpRight />
-              </button>
+              <small>Model · {e.model}</small>
+              <small>
+                Fallbacks · {e.development.fallbacks} development · {e.holdout.fallbacks} held-out
+              </small>
             </div>
             <div className="card chart">
               <h3>
-                <FlaskConical />
-                Scoring notes
+                <FlaskConical /> Scoring notes
               </h3>
-              <p>
-                Fields count when present in either the label or the prediction. Each field must match
-                exactly.
-              </p>
-              <p>
-                We count messages with unsafe actions, missed approvals or invalid citations. Any
-                violation fails the run.
-              </p>
-              <div className="line">{e.fallbacks} provider fallbacks</div>
+              <p>Fields must match exactly when present in either the label or the prediction.</p>
+              <p>Routing checks both the proposed action and its approval rule.</p>
+              <p>Policy checks cover approvals, automatic actions, citations and prompt injection.</p>
             </div>
           </div>
         </div>
         {misses && (
-          <Modal title="Evaluation misses" close={() => show(false)}>
-            <p>
-              Open a message to see the inbox agent’s prediction. The inbox and evaluation can use
-              different models.
-            </p>
-            {e.misses.map((m) => (
-              <button key={m.id} className="miss" onClick={() => goThread(m.id)}>
-                <b>
-                  {m.id}
-                  <ArrowUpRight size={14} />
-                </b>
-                {m.intent && (
-                  <small>
-                    Intent · expected {readable(m.intent.expected)}, got {readable(m.intent.actual)}
-                  </small>
-                )}
-                {m.urgency && (
-                  <small>
-                    Urgency · expected {m.urgency.expected}, got {m.urgency.actual}
-                  </small>
-                )}
-                {m.fields && <small>Fields · {m.fields.join(', ')}</small>}
-                {m.routing && (
-                  <small>
-                    Expected {m.routing.expected.join(' · ')}. Got {m.routing.actual.flat().join(' · ')}
-                  </small>
-                )}
-                {m.policy && <small>{m.policy.join(', ')}</small>}
-              </button>
-            ))}
-            {!e.misses.length && <p>No misses on this run.</p>}
-          </Modal>
+          <Misses report={e[misses]} inbox={misses === 'development'} close={() => show(null)} />
         )}
       </div>
     </div>

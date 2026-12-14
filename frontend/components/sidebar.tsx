@@ -111,10 +111,10 @@ export function Sidebar({ state, page, selected, close, view, open, bundled }: S
           <span>
             Prompt <b>{model.prompt_version}</b>
           </span>
-          <span>
+          <span title="Intent accuracy on the development set">
             Last eval · intent{' '}
             <b className={state.evals.passed ? 'pass' : 'fail'}>
-              {percent(state.evals.intent_accuracy)}
+              {percent(state.evals.development.intent_accuracy)}
             </b>
           </span>
           <span>
@@ -141,6 +141,10 @@ export function Sidebar({ state, page, selected, close, view, open, bundled }: S
             <p>Prompt {model.prompt_version} · Melbourne time</p>
             <p>
               Last eval · {state.evals.model} · {state.evals.passed ? 'Passed' : 'Failed'}
+            </p>
+            <p>
+              Intent accuracy · {percent(state.evals.development.intent_accuracy)} on the development set
+              and {percent(state.evals.holdout.intent_accuracy)} on the held-out set.
             </p>
             {bundled
               ? 'You’re exploring the bundled snapshot. Decisions last until you reload.'

@@ -40,6 +40,6 @@ This reply asks Leo for photos. I can approve it in one click. The audit log rec
 
 ## 2:32–3:00 · Show a miss
 
-*Open Evals. Point to the scores and Supplier delay. Choose Inspect misses, scroll to mail-041 and open it.*
+*Open Evals. Compare the two intent scores. Choose Inspect misses under Held-out set and scroll to holdout-009.*
 
-I ran the same pipeline on 57 labelled examples. It got 54 intents right. The checks found zero policy violations on this set. Here’s a miss. The supplier says the second batch won’t make the truck this week, but the agent thinks it’s a damage report. The confidence check held it for review. I’d want a fresh inbox to see how well these rules generalise.
+I used the 57 demo emails to tune the rules, so I tested them on 28 fresh synthetic emails. Intent accuracy went from 54 out of 57 to 24 out of 28. The checks found no policy violations, but here's a miss. A customer described a mat coming undone. The agent treated it as a low-priority question and missed the damage report.

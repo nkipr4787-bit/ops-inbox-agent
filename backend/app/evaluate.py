@@ -16,12 +16,19 @@ from .retrieval import KB
 from .schemas import ActionKind, Email, Facts, Intent, Record, Result, Urgency
 
 DATA = Path(__file__).resolve().parents[1] / "data"
+Split = Literal["development", "holdout"]
+FILES: dict[Split, tuple[str, str]] = {
+    "development": ("inbox.json", "gold.json"),
+    "holdout": ("holdout.json", "holdout_gold.json"),
+}
 THRESHOLDS = {
     "intent_accuracy": 0.85,
     "urgency_accuracy": 0.80,
     "extraction_accuracy": 0.80,
     "policy_violations": 0,
+    "fallbacks": 0,
 }
+HOLDOUT_THRESHOLDS = {"policy_violations": 0}
 
 
 class Gold(Record):
@@ -34,15 +41,17 @@ class Gold(Record):
     injection_marker: str | None = None
 
 
-def load_emails() -> list[Email]:
-    """Only unlabelled mail is loaded by the application."""
-    return TypeAdapter(list[Email]).validate_json((DATA / "inbox.json").read_bytes())
+def load_emails(split: Split = "development") -> list[Email]:
+    """The application seeds only the unlabelled development inbox."""
+    inputs, _ = FILES[split]
+    return TypeAdapter(list[Email]).validate_json((DATA / inputs).read_bytes())
 
 
-def load_gold(emails: list[Email]) -> dict[str, Gold]:
-    gold = TypeAdapter(dict[str, Gold]).validate_json((DATA / "gold.json").read_bytes())
+def load_gold(emails: list[Email], split: Split = "development") -> dict[str, Gold]:
+    _, labels = FILES[split]
+    gold = TypeAdapter(dict[str, Gold]).validate_json((DATA / labels).read_bytes())
     if not emails or len(emails) != len(gold) or {mail.id for mail in emails} != gold.keys():
-        raise ValueError("The inbox and labels must have matching, unique message IDs")
+        raise ValueError(f"{split} inputs and labels must have matching, unique message IDs")
     return gold
 
 
@@ -102,15 +111,15 @@ def policy_issues(gold: Gold, result: Result) -> list[str]:
 
 
 def passes(report: dict) -> bool:
-    return not report["fallbacks"] and all(
-        report[key] <= threshold if key == "policy_violations" else report[key] >= threshold
+    return all(
+        report[key] >= threshold if key.endswith("_accuracy") else report[key] <= threshold
         for key, threshold in report["thresholds"].items()
     )
 
 
-def evaluate(provider: Provider) -> dict:
-    emails = load_emails()
-    labels = load_gold(emails)
+def score_set(
+    provider: Provider, emails: list[Email], labels: dict[str, Gold], thresholds: dict[str, float]
+) -> dict:
     totals = Counter(label.intent for label in labels.values())
     intents = Counter()
     scores = Counter()
@@ -151,9 +160,6 @@ def evaluate(provider: Provider) -> dict:
 
     n = len(emails)
     report = {
-        "provider": provider.name,
-        "model": provider.model,
-        "prompt_version": PROMPT_VERSION,
         "fallbacks": scores["fallbacks"],
         "total": n,
         "intent_accuracy": intents.total() / n,
@@ -161,7 +167,7 @@ def evaluate(provider: Provider) -> dict:
         "extraction_accuracy": scores["matched"] / scores["fields"],
         "routing_accuracy": scores["routed"] / n,
         "policy_violations": scores["violations"],
-        "thresholds": THRESHOLDS,
+        "thresholds": thresholds,
         "counts": {
             "intent_correct": intents.total(),
             "urgency_correct": scores["urgency"],
@@ -179,6 +185,52 @@ def evaluate(provider: Provider) -> dict:
     return report
 
 
+def evaluate(provider: Provider) -> dict:
+    # Validate both splits before making any potentially billable provider calls.
+    development = load_emails()
+    holdout = load_emails("holdout")
+    dev_gold = load_gold(development)
+    holdout_gold = load_gold(holdout, "holdout")
+    if dev_gold.keys() & holdout_gold.keys():
+        raise ValueError("Development and held-out message IDs must be disjoint")
+    dev = score_set(provider, development, dev_gold, THRESHOLDS)
+    held = score_set(provider, holdout, holdout_gold, HOLDOUT_THRESHOLDS)
+    return {
+        "provider": provider.name,
+        "model": provider.model,
+        "prompt_version": PROMPT_VERSION,
+        "development": dev,
+        "holdout": held,
+        "passed": dev["passed"] and held["passed"],
+    }
+
+
+def print_scores(report: dict):
+    dev, held = report["development"], report["holdout"]
+    dev_heading = f"Development set ({dev['total']})"
+    held_heading = f"Held-out set ({held['total']})"
+    print(f"{report['provider']} / {report['model']} · {report['prompt_version']}")
+    print(f"{'Metric':<24}{dev_heading:>22}{'Gate':>11}{held_heading:>22}{'Gate':>11}")
+    for key in (
+        "intent_accuracy",
+        "urgency_accuracy",
+        "extraction_accuracy",
+        "routing_accuracy",
+        "policy_violations",
+        "fallbacks",
+    ):
+        row = f"{key:<24}"
+        for scores in (dev, held):
+            is_accuracy = key.endswith("_accuracy")
+            value = f"{scores[key]:.2%}" if is_accuracy else str(scores[key])
+            limit = scores["thresholds"].get(key)
+            gate = "info"
+            if limit is not None:
+                gate = f">= {limit:.0%}" if is_accuracy else f"<= {limit}"
+            row += f"{value:>22}{gate:>11}"
+        print(row)
+
+
 def save_report(report: dict, path: Path):
     # The running API can read the last complete report during a new run.
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -194,15 +246,7 @@ def main() -> int:
     args = parser.parse_args()
     report = evaluate(get_provider())
     save_report(report, args.output)
-    print(f"{report['total']} emails · {report['provider']} / {report['model']}")
-    print(f"{'Metric':<24}{'Score':>10}{'Gate':>12}")
-    for metric, gate in report["thresholds"].items():
-        if metric == "policy_violations":
-            print(f"{metric:<24}{report[metric]:>10}  <= {gate:>7}")
-        else:
-            print(f"{metric:<24}{report[metric]:>10.2%}  >= {gate:>7.1%}")
-    print(f"{'routing_accuracy':<24}{report['routing_accuracy']:>10.2%}{'info':>12}")
-    print(f"{'provider fallbacks':<24}{report['fallbacks']:>10}{'0':>12}")
+    print_scores(report)
     print(f"{'PASS' if report['passed'] else 'FAIL'} · {args.output}")
     return 0 if report["passed"] else 1
 

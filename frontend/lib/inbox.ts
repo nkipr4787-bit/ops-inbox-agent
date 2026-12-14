@@ -126,7 +126,8 @@ export async function request(path: string, data?: unknown): Promise<State> {
     )
   }
   const state = await res.json()
-  if (!state.threads?.length || !state.audit || !state.evals) throw new Error('Inbox data is missing.')
+  if (!state.threads?.length || !state.audit || !state.evals?.development || !state.evals.holdout)
+    throw new Error('Inbox data is missing.')
   return state
 }
 

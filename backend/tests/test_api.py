@@ -44,6 +44,9 @@ def state(client):
 def test_seeded_inbox_and_step_journal(client, state):
     assert client.get("/health").json() == {"status": "ok"}
     assert state["evals"] == json.loads((DATA / "results.json").read_text())
+    assert {t["email"]["id"] for t in state["threads"]} == {
+        m["id"] for m in json.loads((DATA / "inbox.json").read_text())
+    }
     assert {thread["status"] for thread in state["threads"]} == {
         "auto_resolved",
         "approved",

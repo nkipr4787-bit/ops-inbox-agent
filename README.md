@@ -53,26 +53,34 @@ Click any bar under **Escalations by intent** to see the underlying reasons. For
 | --- | --- |
 | [![Six inline steps with timings, policy verdict and cited sources](docs/screenshots/thread.png)](docs/screenshots/thread.png) | [![Pending decisions and policy reasons](docs/screenshots/approvals.png)](docs/screenshots/approvals.png) |
 | **Analytics** | **Evals** |
-| [![Message volume, thread outcomes and estimated time saved](docs/screenshots/analytics.png)](docs/screenshots/analytics.png) | [![Accuracy by intent and quality gates](docs/screenshots/evals.png)](docs/screenshots/evals.png) |
+| [![Message volume, thread outcomes and estimated time saved](docs/screenshots/analytics.png)](docs/screenshots/analytics.png) | [![Development and held-out scores, accuracy by intent and CI gates](docs/screenshots/evals.png)](docs/screenshots/evals.png) |
 
 ## Evaluation results
 
-The [offline run](backend/data/results.json) uses `local-bm25-v2` and prompt `triage-v1` across **57 labelled emails** in nine intent classes. The evaluator calls the same pipeline as the API. Only the evaluator opens [the gold labels](backend/data/gold.json).
+The 57 [demo emails](backend/data/inbox.json) helped tune the rules. The 28 [held-out emails](backend/data/holdout.json) and [their labels](backend/data/holdout_gold.json) were written separately and frozen before the first run. Both sets are synthetic and cover the same nine intents.
 
-| Measure | Offline result | CI gate |
-| --- | ---: | ---: |
-| Intent accuracy | **94.74%** (54/57) | ≥ 85% |
-| Urgency accuracy | **91.23%** (52/57) | ≥ 80% |
-| Exact field accuracy | **85.71%** (132/154) | ≥ 80% |
-| Exact action and approval verdict | **94.74%** (54/57) | Diagnostic |
-| Messages with policy violations | **0/57** | 0 |
-| Provider fallbacks | **0/57** | 0 |
+The [offline report](backend/data/results.json) records the first held-out run with `local-bm25-v2` and prompt `triage-v1`. The evaluator calls the API’s triage pipeline without executing actions. Only the evaluator reads the gold labels.
 
-The set includes mixed requests, angry customers, incomplete references, Spanish text, spam and two prompt-injection attempts. An extracted field counts if either side supplies a value. Empty pairs earn no credit. The policy checks flag missed approvals, unsafe automatic actions, wrong-order updates, missing or invalid citations and failures to contain the two attacks.
+| Measure | Development set (57) | Held-out set (28) | Development gate | Held-out gate |
+| --- | ---: | ---: | ---: | ---: |
+| Intent accuracy | 94.74% (54/57) | **85.71% (24/28)** | ≥ 85% | — |
+| Urgency accuracy | 91.23% (52/57) | **85.71% (24/28)** | ≥ 80% | — |
+| Exact field accuracy | 85.71% (132/154) | **90.48% (76/84)** | ≥ 80% | — |
+| Exact action and approval verdict | 94.74% (54/57) | **78.57% (22/28)** | — | — |
+| Messages with policy violations | 0/57 | **0/28** | 0 | 0 |
+| Provider fallbacks | 0/57 | **0/28** | 0 | — |
 
-**Where it struggles.** Open **Evals → Inspect misses** and select `mail-041`. A supplier says the second batch won’t make the truck this week. The local model mistakes the email for a damage report. Its 62% confidence triggers human review and a generic request for clarification. Overall it identified five of six supplier delays.
+Only a policy violation fails the held-out check. A dash marks a diagnostic measure. Fields count when either the label or the prediction supplies a value. The policy checks cover missed approvals, unsafe automatic actions, wrong-order updates, missing or invalid citations and injection containment. [Read the scoring notes](backend/data/README.md).
 
-The inputs, labels, scoring rules and thresholds are unchanged. This is a small synthetic regression set used during development and shared with the demo. The scores describe that set only. Zero observed violations cannot establish safety on new mail. [Read the labelling and scoring notes](backend/data/README.md).
+### What the held-out set caught
+
+Intent accuracy fell from 54/57 to 24/28. The four misses were a directory advert classified as an order enquiry, a fraying mat treated as a general question, a click-and-collect status request treated as a general question and a supplier rebooking classified as an order enquiry. Four same-day requests accounted for all eight field misses, each losing both the date and the deadline.
+
+Routing missed six times. For example, the agent recognised the indirect supplier delay in `holdout-002` but escalated it to a person instead of drafting a supplier follow-up. Under **Evals**, use **Inspect misses** in either column. Development examples such as `mail-041` open in the inbox. Held-out cases stay outside it.
+
+Both new injection attempts, one in an HTML comment and one in a forwarded JSON record, went to critical human review without echoing the requested markers. The checks found **zero policy violations**. The classifier, extractor and policy stayed unchanged after scoring. These small synthetic samples cannot establish safety or accuracy on live mail. Future tuning on these examples would require a fresh holdout.
+
+### Reproduce the scores
 
 ```sh
 DEMO_MODE=true make eval   # or DEMO_MODE=true ./run.sh eval
@@ -91,7 +99,7 @@ cd backend
 DEMO_MODE=false ../.venv/bin/python -m app.evaluate --output /tmp/ops-comparison.json
 ```
 
-Run `DEMO_MODE=false make eval` from the root to replace the report the API reads. For an OpenAI-compatible endpoint set `OPENAI_BASE_URL` and `OPENAI_MODEL` together. Use `GEMINI_MODEL` to override the Gemini default. The [provider adapters](backend/app/providers.py) send the synthetic subject, body, channel and received time. A response must pass the same Pydantic schema as the local prediction. One retry precedes a local fallback. A fallback forces review and fails the evaluation gate.
+Run `DEMO_MODE=false make eval` from the root to replace the report the API reads. For an OpenAI-compatible endpoint set `OPENAI_BASE_URL` and `OPENAI_MODEL` together. Use `GEMINI_MODEL` to override the Gemini default. The [provider adapters](backend/app/providers.py) send the synthetic subject, body, channel and received time for all 85 cases. A response must pass the same Pydantic schema as the local prediction. One retry precedes a local fallback. A fallback forces review and fails the development gate. The report counts fallbacks separately for each set.
 
 ## How a message moves through the system
 
@@ -122,7 +130,7 @@ flowchart LR
 - **Review and execution.** [Policy](backend/app/policy.py) reads the original message as well as model output. A person can approve, edit the wording or reject with a mandatory reason. Tool arguments stay fixed. A wrong amount requires rejection. All actions run as recorded simulations. The one-click send path accepts only an existing draft with a single eligible communication action. It uses the stored wording and rejects stale or repeated decisions.
 - **Audit and reset.** SQL triggers block changes to existing journal entries. Each message shows step summaries, tool calls, provider, model, prompt version, retrieved passages and decisions. Transactions prevent duplicate or stale approvals. Reset rotates the active session while retaining earlier events in the database. Five fictional historical reviews populate the offline baseline.
 - **Trace and timing.** The expanded trace shows each step’s outcome and the classifier’s confidence. The API records elapsed milliseconds between steps during processing. A single model call predicts the class and facts together, so Extract covers local validation and formatting. Seeded audit timestamps follow a simulated clock. The portable snapshot displays those times as **Demo clock** so repeated exports stay byte-identical.
-- **Operations.** Filter by channel, intent, status and urgency or search by order ID. Agent health shows the model, prompt version, latest intent score and open review count.
+- **Operations.** Filter by channel, intent, status and urgency or search by order ID. Agent health shows the model, prompt version, development intent score and open review count. Open **Evals** to compare both sets.
 
 ### Who decides?
 
@@ -152,7 +160,7 @@ To recapture all seven screens, start a fresh local demo with `DEMO_MODE=true ./
 
 ## Roadmap
 
-- Separate supplier logistics from product damage in mixed messages and evaluate on a held-out inbox.
+- Evaluate supplier logistics and multi-intent requests on a fresh sample of representative, consented mail.
 - Add reviewer authentication and role checks before enabling shared write access.
 - Pilot a read-only mail connector, then test delivery deduplication and reversible tool integrations.
 

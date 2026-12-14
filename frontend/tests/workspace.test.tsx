@@ -119,11 +119,41 @@ it('reports the resolution denominator and labels the time estimate', () => {
   expect(screen.getByText('5 min per auto-resolution')).toBeVisible()
   expect(screen.getByText(s.minutes + ' min')).toBeVisible()
 })
-it('reports real eval failures and lets a reviewer inspect misses', () => {
+it('compares both sets and displays only the applicable gates', () => {
+  render(<Evaluations evals={state.evals} />)
+  const table = within(screen.getByRole('table', { name: 'Evaluation results' }))
+  const { development, holdout } = state.evals
+  expect(table.getByText(`Development set (${development.total})`)).toBeVisible()
+  expect(table.getByText(`Held-out set (${holdout.total})`)).toBeVisible()
+  const intent = within(table.getByRole('row', { name: /Intent accuracy/ })).getAllByRole('cell')
+  expect(intent[0]).toHaveTextContent((development.intent_accuracy * 100).toFixed(2) + '%')
+  expect(intent[0]).toHaveTextContent('Gate ≥ 85%')
+  expect(intent[1]).toHaveTextContent((holdout.intent_accuracy * 100).toFixed(2) + '%')
+  expect(intent[1]).not.toHaveTextContent('Gate')
+  expect(table.getAllByText('Gate ≤ 0')).toHaveLength(2)
+  expect(
+    table.getByText(`${holdout.counts.fields_correct} / ${holdout.counts.fields_total}`),
+  ).toBeVisible()
+})
+it('reports eval failures and links development misses to the demo inbox', () => {
   render(<Evaluations evals={{ ...state.evals, passed: false }} />)
   expect(screen.getByText('Check failed')).toBeVisible()
-  fireEvent.click(screen.getByText('Inspect misses'))
-  expect(screen.getByText(state.evals.misses[0].id)).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Inspect development misses' }))
+  const id = state.evals.development.misses[0].id
+  fireEvent.click(screen.getByRole('button', { name: id }))
+  expect(location.hash).toBe('#thread/' + id)
+})
+it('shows held-out misses without linking them to unrelated inbox threads', () => {
+  const holdout = { ...state.evals.holdout, misses: [{ id: 'held-example', fields: ['deadline'] }] }
+  render(<Evaluations evals={{ ...state.evals, holdout }} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Inspect held-out misses' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Held-out set misses' }))
+  expect(dialog.getByText('held-example')).toBeVisible()
+  expect(dialog.getByText('Fields · deadline')).toBeVisible()
+  expect(dialog.queryByText(state.evals.development.misses[0].id)).toBeNull()
+  expect(dialog.getAllByRole('button')).toHaveLength(1)
+  fireEvent.click(dialog.getByRole('button', { name: 'Close' }))
+  expect(screen.queryByRole('dialog')).toBeNull()
 })
 
 it.each([true, false])(

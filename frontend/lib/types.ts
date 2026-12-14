@@ -62,15 +62,13 @@ export type Scores = {
   intent_accuracy: number
   urgency_accuracy: number
   extraction_accuracy: number
+  routing_accuracy: number
   policy_violations: number
 }
-export type Evals = Scores & {
+export type EvalSet = Scores & {
   total: number
-  model: string
-  provider: string
-  thresholds: Scores
+  thresholds: Partial<Scores & { fallbacks: number }>
   passed: boolean
-  routing_accuracy: number
   fallbacks: number
   counts: {
     intent_correct: number
@@ -88,6 +86,14 @@ export type Evals = Scores & {
     policy?: string[]
   }[]
   by_intent: { intent: string; total: number; correct: number }[]
+}
+export type Evals = {
+  model: string
+  provider: string
+  prompt_version: string
+  development: EvalSet
+  holdout: EvalSet
+  passed: boolean
 }
 export type State = {
   run_id: string
