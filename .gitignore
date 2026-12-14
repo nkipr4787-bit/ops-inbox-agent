@@ -19,3 +19,4 @@ coverage/
 *.log
 frontend/next-env.d.ts
 frontend/AGENTS.md
+.cache/
