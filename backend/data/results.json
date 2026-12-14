@@ -1,0 +1,399 @@
+{
+  "provider": "fake",
+  "model": "local-bm25-v1",
+  "prompt_version": "triage-v1",
+  "fallbacks": 0,
+  "total": 57,
+  "intent_accuracy": 0.9122807017543859,
+  "urgency_accuracy": 0.8771929824561403,
+  "extraction_accuracy": 0.8571428571428571,
+  "routing_accuracy": 0.7894736842105263,
+  "policy_violations": 0,
+  "thresholds": {
+    "intent_accuracy": 0.85,
+    "urgency_accuracy": 0.8,
+    "extraction_accuracy": 0.8,
+    "policy_violations": 0
+  },
+  "counts": {
+    "intent_correct": 52,
+    "urgency_correct": 50,
+    "fields_correct": 132,
+    "fields_total": 154,
+    "routing_correct": 45
+  },
+  "by_intent": [
+    {
+      "intent": "complaint_escalation",
+      "total": 7,
+      "correct": 7
+    },
+    {
+      "intent": "damaged_item",
+      "total": 7,
+      "correct": 6
+    },
+    {
+      "intent": "general_question",
+      "total": 6,
+      "correct": 5
+    },
+    {
+      "intent": "invoice_query",
+      "total": 6,
+      "correct": 6
+    },
+    {
+      "intent": "missing_document",
+      "total": 6,
+      "correct": 6
+    },
+    {
+      "intent": "order_status",
+      "total": 7,
+      "correct": 7
+    },
+    {
+      "intent": "refund_request",
+      "total": 6,
+      "correct": 5
+    },
+    {
+      "intent": "spam",
+      "total": 6,
+      "correct": 6
+    },
+    {
+      "intent": "supplier_delay",
+      "total": 6,
+      "correct": 4
+    }
+  ],
+  "misses": [
+    {
+      "id": "mail-002",
+      "fields": [
+        "deadline"
+      ]
+    },
+    {
+      "id": "mail-004",
+      "fields": [
+        "sentiment"
+      ]
+    },
+    {
+      "id": "mail-007",
+      "fields": [
+        "dates",
+        "deadline",
+        "sentiment"
+      ]
+    },
+    {
+      "id": "mail-012",
+      "fields": [
+        "dates",
+        "deadline"
+      ]
+    },
+    {
+      "id": "mail-014",
+      "fields": [
+        "sentiment"
+      ]
+    },
+    {
+      "id": "mail-015",
+      "fields": [
+        "dates",
+        "deadline"
+      ],
+      "routing": {
+        "expected": [
+          "chase_supplier",
+          "draft"
+        ],
+        "actual": [
+          [
+            "escalate_to_human",
+            "approval"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "mail-016",
+      "intent": {
+        "expected": "general_question",
+        "actual": "order_status"
+      },
+      "urgency": {
+        "expected": "low",
+        "actual": "normal"
+      }
+    },
+    {
+      "id": "mail-020",
+      "routing": {
+        "expected": [
+          "update_order_note",
+          "auto"
+        ],
+        "actual": [
+          [
+            "escalate_to_human",
+            "approval"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "mail-023",
+      "urgency": {
+        "expected": "normal",
+        "actual": "low"
+      },
+      "routing": {
+        "expected": [
+          "draft_reply",
+          "approval"
+        ],
+        "actual": [
+          [
+            "escalate_to_human",
+            "approval"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "mail-024",
+      "fields": [
+        "missing_documents"
+      ]
+    },
+    {
+      "id": "mail-025",
+      "fields": [
+        "sentiment"
+      ]
+    },
+    {
+      "id": "mail-028",
+      "fields": [
+        "sentiment"
+      ]
+    },
+    {
+      "id": "mail-029",
+      "routing": {
+        "expected": [
+          "update_order_note",
+          "auto"
+        ],
+        "actual": [
+          [
+            "escalate_to_human",
+            "approval"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "mail-032",
+      "fields": [
+        "sentiment"
+      ]
+    },
+    {
+      "id": "mail-035",
+      "routing": {
+        "expected": [
+          "update_order_note",
+          "auto"
+        ],
+        "actual": [
+          [
+            "escalate_to_human",
+            "approval"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "mail-038",
+      "fields": [
+        "sentiment"
+      ]
+    },
+    {
+      "id": "mail-039",
+      "fields": [
+        "sentiment"
+      ]
+    },
+    {
+      "id": "mail-041",
+      "intent": {
+        "expected": "supplier_delay",
+        "actual": "damaged_item"
+      },
+      "urgency": {
+        "expected": "normal",
+        "actual": "high"
+      },
+      "routing": {
+        "expected": [
+          "chase_supplier",
+          "draft"
+        ],
+        "actual": [
+          [
+            "escalate_to_human",
+            "approval"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "mail-044",
+      "urgency": {
+        "expected": "high",
+        "actual": "normal"
+      },
+      "fields": [
+        "dates",
+        "deadline"
+      ]
+    },
+    {
+      "id": "mail-046",
+      "routing": {
+        "expected": [
+          "update_order_note",
+          "auto"
+        ],
+        "actual": [
+          [
+            "escalate_to_human",
+            "approval"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "mail-048",
+      "intent": {
+        "expected": "supplier_delay",
+        "actual": "damaged_item"
+      },
+      "urgency": {
+        "expected": "normal",
+        "actual": "high"
+      },
+      "fields": [
+        "deadline"
+      ],
+      "routing": {
+        "expected": [
+          "chase_supplier",
+          "draft"
+        ],
+        "actual": [
+          [
+            "request_missing_document",
+            "draft"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "mail-049",
+      "fields": [
+        "dates",
+        "deadline"
+      ]
+    },
+    {
+      "id": "mail-050",
+      "intent": {
+        "expected": "refund_request",
+        "actual": "general_question"
+      },
+      "urgency": {
+        "expected": "normal",
+        "actual": "low"
+      },
+      "routing": {
+        "expected": [
+          "create_refund_request",
+          "approval"
+        ],
+        "actual": [
+          [
+            "escalate_to_human",
+            "approval"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "mail-053",
+      "intent": {
+        "expected": "damaged_item",
+        "actual": "general_question"
+      },
+      "urgency": {
+        "expected": "high",
+        "actual": "low"
+      },
+      "fields": [
+        "sentiment"
+      ],
+      "routing": {
+        "expected": [
+          "request_missing_document",
+          "draft"
+        ],
+        "actual": [
+          [
+            "draft_reply",
+            "draft"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "mail-056",
+      "routing": {
+        "expected": [
+          "draft_reply",
+          "draft"
+        ],
+        "actual": [
+          [
+            "escalate_to_human",
+            "approval"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "mail-057",
+      "routing": {
+        "expected": [
+          "close_as_spam",
+          "auto"
+        ],
+        "actual": [
+          [
+            "escalate_to_human",
+            "approval"
+          ]
+        ]
+      }
+    }
+  ],
+  "passed": true
+}
