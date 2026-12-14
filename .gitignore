@@ -17,3 +17,5 @@ coverage/
 .vercel/
 .DS_Store
 *.log
+frontend/next-env.d.ts
+frontend/AGENTS.md
