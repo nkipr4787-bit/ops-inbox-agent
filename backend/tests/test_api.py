@@ -236,3 +236,10 @@ def test_database_url_selects_psycopg3():
         engine = connect(f"{scheme}://localhost/inbox")
         assert engine.url.drivername == "postgresql+psycopg"
         engine.dispose()
+
+
+def test_parallel_reads_share_in_memory_database():
+    with TestClient(create_app(database_url="sqlite://")) as api, ThreadPoolExecutor(4) as pool:
+        responses = list(pool.map(lambda _: api.get("/api/state"), range(6)))
+        states = [response.raise_for_status().json() for response in responses]
+        assert all(state == states[0] for state in states)

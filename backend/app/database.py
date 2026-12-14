@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from sqlalchemy import DDL, JSON, Engine, UniqueConstraint, create_engine, event, select
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import QueuePool
 
 
 class Base(DeclarativeBase):
@@ -82,11 +82,17 @@ def connect(url: str) -> Engine:
     if parsed.get_backend_name() != "sqlite":
         return create_engine(parsed, pool_pre_ping=True)
 
-    # Share a connection across TestClient threads only for in-memory databases.
+    # An in-memory DB belongs to one connection. Queue concurrent users of
+    # that connection so a second request cannot open a nested transaction.
+    pool = (
+        {"poolclass": QueuePool, "pool_size": 1, "max_overflow": 0}
+        if parsed.database in {None, "", ":memory:"}
+        else {}
+    )
     engine = create_engine(
         parsed,
         connect_args={"check_same_thread": False, "timeout": 15},
-        poolclass=StaticPool if parsed.database in {None, "", ":memory:"} else None,
+        **pool,
     )
 
     @event.listens_for(engine, "connect")
