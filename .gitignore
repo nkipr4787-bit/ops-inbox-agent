@@ -20,3 +20,4 @@ coverage/
 frontend/next-env.d.ts
 frontend/AGENTS.md
 .cache/
+RESUME_LINES.md

@@ -164,4 +164,4 @@ To recapture all seven screens, start a fresh local demo with `DEMO_MODE=true ./
 - Add reviewer authentication and role checks before enabling shared write access.
 - Pilot a read-only mail connector, then test delivery deduplication and reversible tool integrations.
 
-Built by Nathaniel Gaitho · Melbourne · [github.com/nateg32](https://github.com/nateg32) · [MIT](LICENSE)
+Built by Nathaniel Gaitho · Melbourne · [github.com/nkipr4787-bit](https://github.com/nkipr4787-bit) · [MIT](LICENSE)

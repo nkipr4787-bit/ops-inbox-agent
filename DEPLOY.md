@@ -4,10 +4,10 @@ For a public portfolio, start with the standalone Vercel demo. Visitors can revi
 
 ## 1. Create the repository when ready
 
-Create an empty GitHub repository named `nateg32/ops-inbox-agent` without starter files. Authenticate Git with a GitHub account that can write to the repository. From the project root, run the following **only when you intend to publish**.
+Create an empty GitHub repository named `nkipr4787-bit/ops-inbox-agent` without starter files. Authenticate Git with a GitHub account that can write to the repository. From the project root, run the following **only when you intend to publish**.
 
 ```sh
-git remote add origin https://github.com/nateg32/ops-inbox-agent.git && git push -u origin main
+git remote add origin https://github.com/nkipr4787-bit/ops-inbox-agent.git && git push -u origin main
 ```
 
 The [CI workflow](.github/workflows/ci.yml) runs offline inference, verifies both generated JSON files, runs tests and builds Next.js. Keep secrets in the hosting platform or your shell.
